@@ -150,3 +150,32 @@ fn las_filas_sin_dibujar_siguen_marcadas() {
     t.session.snapshot(&mut t.frame);
     assert!(!t.frame.rows[0].dirty);
 }
+
+#[test]
+fn una_avalancha_publica_a_ritmo_de_pantalla() {
+    use std::sync::{Arc, atomic::{AtomicUsize, Ordering}};
+
+    // Muchas escrituras pequeñas, como las que entrega el PTY de macOS.
+    let command = Command::new("/bin/sh", &["-c", "i=0; while [ $i -lt 20000 ]; do echo linea-$i; i=$((i+1)); done; echo fin"]);
+    let wakes = Arc::new(AtomicUsize::new(0));
+    let counter = Arc::clone(&wakes);
+    let (sender, receiver) = std::sync::mpsc::channel();
+    let start = Instant::now();
+    let session = Session::spawn(command, SIZE, |size| GhosttyEngine::new(size, 100).map_err(|e| e.to_string()), move || {
+        counter.fetch_add(1, Ordering::SeqCst);
+        // Al terminar la prueba ya no hay quien escuche.
+        let _ = sender.send(());
+    })
+    .unwrap();
+    let mut frame = Frame::default();
+    loop {
+        receiver.recv_timeout(Duration::from_secs(20)).unwrap();
+        if session.snapshot(&mut frame).exited.is_some() {
+            break;
+        }
+    }
+    let allowed = start.elapsed().as_millis() as usize / 8 + 5;
+    let seen = wakes.load(Ordering::SeqCst);
+    assert!(seen <= allowed, "{seen} publicaciones, máximo {allowed}");
+    assert!(frame.rows.iter().any(|r| r.text() == "fin"), "falta la última línea");
+}

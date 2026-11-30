@@ -2,7 +2,7 @@
 
 Terminal nativa, rápida y modular del ecosistema iNexo, escrita en Rust. El motor es libghostty-vt y el dibujo va por GPU.
 
-**Versión actual:** v0.1 · **Plataforma publicada:** macOS 13 o posterior, Apple Silicon (probada en macOS 27.2.1). Linux y Windows llegan en la fase 2.
+**Versión actual:** v0.2 · **Plataforma publicada:** macOS 13 o posterior, Apple Silicon (probada en macOS 27.2.1). Linux y Windows llegan en la fase 2.
 
 ## Descargar e instalar
 1. Descarga [iNexoTTY.zip](https://github.com/iShun05/iNexoTTY/releases/latest/download/iNexoTTY.zip) con una cuenta que tenga acceso al repositorio privado.
@@ -57,7 +57,8 @@ Con `INEXOTTY_SIGN_IDENTITY` se firma con tu certificado; sin ella, de forma loc
 ## Versiones y código fuente
 | Versión | Fecha | Cambios | Código |
 |---|---|---|---|
-| [`v0.1`](https://github.com/iShun05/iNexoTTY/releases/tag/v0.1) **(actual)** | 2026-11-30 | Primera versión para macOS | [Ver código](https://github.com/iShun05/iNexoTTY/tree/v0.1) · [ZIP](https://github.com/iShun05/iNexoTTY/archive/refs/tags/v0.1.zip) |
+| [`v0.2`](https://github.com/iShun05/iNexoTTY/releases/tag/v0.2) **(actual)** | 2026-11-30 | Salida masiva más rápida | [Ver código](https://github.com/iShun05/iNexoTTY/tree/v0.2) · [ZIP](https://github.com/iShun05/iNexoTTY/archive/refs/tags/v0.2.zip) |
+| [`v0.1`](https://github.com/iShun05/iNexoTTY/releases/tag/v0.1) | 2026-11-30 | Primera versión para macOS | [Ver código](https://github.com/iShun05/iNexoTTY/tree/v0.1) · [ZIP](https://github.com/iShun05/iNexoTTY/archive/refs/tags/v0.1.zip) |
 
 ## Contacto
 [Instagram](https://www.instagram.com/_shun._05/)

@@ -5,6 +5,8 @@ edition.workspace = true
 publish.workspace = true
 
 [dependencies]
+tty-core = { path = "../tty-core" }
+tty-pty = { path = "../tty-pty" }
 tty-vt = { path = "../tty-vt" }
 tty-vt-alacritty = { path = "../tty-vt-alacritty" }
 tty-vt-ghostty = { path = "../tty-vt-ghostty" }

@@ -1,4 +1,5 @@
-//! Bancos de los motores VT. Uso: `tty-bench <alacritty|ghostty> <caudal|memoria> [límite]`.
+//! Bancos. Uso: `tty-bench <alacritty|ghostty> <caudal|memoria> [límite]`, o con un
+//! archivo: `tty-bench ghostty motor|sesion|pty RUTA`.
 
 use std::{error::Error, hint::black_box, process::Command, time::Instant};
 
@@ -75,9 +76,77 @@ fn memory(name: &str, limit: usize) -> Result<(), Box<dyn Error>> {
     Ok(())
 }
 
+/// Solo el análisis del motor, con el archivo ya en memoria.
+fn engine_file(name: &str, path: &str) -> Result<(), Box<dyn Error>> {
+    let data = std::fs::read(path)?;
+    for chunk in [1024, CHUNK] {
+        let mut engine = engine(name, 10_000)?;
+        let mut frame = Frame::default();
+        let start = Instant::now();
+        for (i, part) in data.chunks(chunk).enumerate() {
+            engine.feed(part);
+            // Una instantánea cada 1 MiB, parecido a la cadencia de la interfaz.
+            if i % (1024 * 1024 / chunk) == 0 {
+                engine.update(&mut frame);
+            }
+        }
+        report(name, &format!("motor trozos={chunk}"), data.len(), start);
+    }
+    Ok(())
+}
+
+fn report(name: &str, what: &str, bytes: usize, start: Instant) {
+    let seconds = start.elapsed().as_secs_f64();
+    println!("{name}\t{what}\t{seconds:.2} s\t{:.0} MiB/s", bytes as f64 / 1_048_576.0 / seconds);
+}
+
+/// `cat` a través del PTY sin analizar nada: techo del sistema.
+fn pty_file(path: &str) -> Result<(), Box<dyn Error>> {
+    let start = Instant::now();
+    let spawned = tty_pty::spawn(&tty_pty::Command::new("/bin/cat", &[path]), SIZE.cols, SIZE.rows)?;
+    let (mut bytes, mut chunks) = (0, 0usize);
+    for chunk in spawned.output.iter() {
+        bytes += chunk.len();
+        chunks += 1;
+    }
+    report("pty", &format!("trozo medio={}", bytes / chunks.max(1)), bytes, start);
+    Ok(())
+}
+
+/// `cat` por la sesión completa (PTY, hilos, motor e instantáneas), sin ventana.
+fn session_file(path: &str) -> Result<(), Box<dyn Error>> {
+    let size = std::fs::metadata(path)?.len() as usize;
+    let (sender, receiver) = std::sync::mpsc::channel();
+    let start = Instant::now();
+    let session = tty_core::session::Session::spawn(
+        tty_pty::Command::new("/bin/cat", &[path]),
+        SIZE,
+        |size| tty_vt_ghostty::GhosttyEngine::new(size, 10_000).map_err(|e| e.to_string()),
+        move || {
+            let _ = sender.send(());
+        },
+    )?;
+    let mut frame = Frame::default();
+    while receiver.recv().is_ok() {
+        if session.snapshot(&mut frame).exited.is_some() {
+            break;
+        }
+    }
+    report("ghostty", "sesion", size, start);
+    Ok(())
+}
+
 fn main() -> Result<(), Box<dyn Error>> {
     let args: Vec<String> = std::env::args().skip(1).collect();
     match (args.first(), args.get(1).map(String::as_str)) {
+        (Some(name), Some(mode @ ("motor" | "sesion" | "pty"))) => {
+            let path = args.get(2).ok_or("falta la ruta del archivo")?;
+            match mode {
+                "motor" => engine_file(name, path),
+                "sesion" => session_file(path),
+                _ => pty_file(path),
+            }
+        }
         (Some(name), Some("caudal")) => throughput(name),
         (Some(name), Some("memoria")) => {
             let limit = args.get(2).map_or(Ok(10_000), |v| v.parse())?;

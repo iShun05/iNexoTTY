@@ -1,5 +1,20 @@
 # Historial de iNexoTTY
 
+## v0.2 — 2026-11-30
+
+**Mejorado** (macOS)
+
+- **Salida masiva.** La sesión pasa de 76–78 a 180–214 MiB/s sin ventana: la pantalla se prepara como mucho cada 8 ms en vez de tras casi cada lectura del PTY.
+
+**Límites conocidos**
+
+- La comparación con Ghostty no es concluyente: medida con el equipo cargado.
+- Siguen sin probarse a mano ⌘C/⌘V, el arrastre, el ratón en programas, IME y la recarga de configuración.
+
+**Archivos y pruebas**
+
+- `crates/tty-core/src/session.rs`, `crates/tty-bench`. Prueba nueva de ritmo de publicación; 30 pruebas en macOS.
+
 ## v0.1 — 2026-11-30
 
 **Añadido** (macOS, Apple Silicon)

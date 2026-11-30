@@ -7,11 +7,12 @@ use std::{
     time::{Duration, Instant},
 };
 
-use crossbeam_channel::{Receiver, Sender, select, unbounded};
+use crossbeam_channel::{Receiver, Sender, at, never, select, unbounded};
 use tty_pty::{Command, Pty};
 use tty_vt::{Frame, Modes, Size, VtEngine};
 
-/// Durante una avalancha de salida se publica como mucho a este ritmo.
+/// Como mucho se publica una pantalla en este intervalo: preparar una tras cada
+/// lectura del PTY (unos 1 KiB en macOS) costaba más que analizar la salida.
 const FRAME_INTERVAL: Duration = Duration::from_millis(8);
 const MAX_TITLE: usize = 256;
 
@@ -188,27 +189,38 @@ impl<W: Fn()> Worker<W> {
     fn run(mut self, mut engine: impl VtEngine) {
         let requests = self.requests.clone();
         let output = self.output.clone();
+        let mut last_publish: Option<Instant> = None;
+        // Hay cambios sin publicar: se publican al cumplirse el intervalo.
+        let mut pending = false;
         loop {
+            let deadline = match last_publish {
+                Some(last) if pending => at(last + FRAME_INTERVAL),
+                _ => never(),
+            };
             select! {
                 recv(requests) -> request => {
                     // El canal se cierra al soltar la sesión: termina el programa.
                     let Ok(request) = request else { return };
                     self.apply(&mut engine, request);
+                    pending = true;
                 }
                 recv(output) -> chunk => {
                     let Ok(chunk) = chunk else { break };
                     self.feed(&mut engine, &chunk);
-                    let start = Instant::now();
-                    while start.elapsed() < FRAME_INTERVAL {
-                        let Ok(more) = output.try_recv() else { break };
-                        self.feed(&mut engine, &more);
-                    }
+                    // Con salida continua se siguen atendiendo las peticiones.
                     while let Ok(request) = requests.try_recv() {
                         self.apply(&mut engine, request);
                     }
+                    pending = true;
                 }
+                recv(deadline) -> _ => {}
             }
-            self.publish(&mut engine, None);
+            // Tras una pausa, el primer cambio se ve al instante.
+            if pending && last_publish.is_none_or(|last| last.elapsed() >= FRAME_INTERVAL) {
+                self.publish(&mut engine, None);
+                last_publish = Some(Instant::now());
+                pending = false;
+            }
         }
         // Fin de la salida: se espera brevemente el código de salida.
         let deadline = Instant::now() + Duration::from_secs(2);

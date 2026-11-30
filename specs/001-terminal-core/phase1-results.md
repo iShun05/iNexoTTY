@@ -34,3 +34,27 @@ Copiar y pegar con ⌘C/⌘V y su aviso, arrastre en pantalla, ratón dentro de 
 
 ## Limitaciones de v0.1
 Una ventana y una sesión. Las líneas de caja dejan huecos verticales. La selección solo cubre la pantalla visible. Sin enlaces, portapapeles OSC 52 (desactivado a propósito), cursor parpadeante ni accesibilidad. El cambio de `scrollback` y `shell` requiere abrir de nuevo. El menú solo ofrece Acerca de, Ocultar y Salir.
+
+## v0.2 — caudal (2026-11-30)
+
+**Causa.** No era el análisis del color, como se supuso en la v0.1: el motor analiza el mismo archivo a 400–530 MiB/s. El PTY de macOS entrega unos 1019 bytes por lectura y la sesión preparaba una pantalla casi tras cada una.
+
+**Corrección.** Como mucho una pantalla cada 8 ms; tras una pausa, el primer cambio se publica al instante.
+
+| Sin ventana (`tty-bench ghostty …`, 200 MB) | MiB/s |
+|---|---|
+| Sesión antes | 76–78 |
+| Sesión después | 180–214 |
+| Solo leer el PTY | 128–213 |
+| Solo el motor | 399–527 |
+
+La sesión llega ahora cerca de lo que da la lectura del PTY en este equipo. Una cola de 64 o 256 bloques no mejoró de forma apreciable; se mantiene en 8.
+
+**Frente a Ghostty 1.4.0** (app, 102×30, 5 rondas alternadas de 5 volcados, carga media del equipo ≈ 13):
+
+| Segundos | mínimo | mediana | máximo |
+|---|---|---|---|
+| iNexoTTY | 0,96 | 1,87 | 4,87 |
+| Ghostty | 0,60 | 3,56 | 5,57 |
+
+RNF05 queda **sin demostrar**: con el equipo cargado la dispersión es demasiado grande. En el mejor caso iNexoTTY alcanza el 63 % (el 98 % en la ronda más tranquila); por mediana va por delante. Repetir con el equipo en reposo. No se comprobó que cada ventana estuviera visible durante todo el volcado.
