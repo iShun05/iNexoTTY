@@ -106,6 +106,17 @@ impl Pty {
         Ok(self.child.try_wait()?.map(|status| status.exit_code()))
     }
 
+    /// Hay un programa en primer plano distinto del que se lanzó (solo Unix).
+    pub fn busy(&self) -> bool {
+        #[cfg(unix)]
+        {
+            let leader = self.master.process_group_leader().and_then(|p| u32::try_from(p).ok());
+            leader.zip(self.child.process_id()).is_some_and(|(leader, child)| leader != child)
+        }
+        #[cfg(not(unix))]
+        false
+    }
+
     pub fn kill(&mut self) -> io::Result<()> {
         self.child.kill()
     }

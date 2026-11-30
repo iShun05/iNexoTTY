@@ -9,7 +9,9 @@ use glyphon::{
     Style, SwashCache, TextArea, TextAtlas, TextBounds, TextRenderer, Viewport, Weight, Wrap,
 };
 use rects::{Instance, Rects};
+use std::collections::HashMap;
 use tty_config::{Font, Rgb, Theme};
+use tty_core::layout::{PaneId, Rect};
 use tty_vt::{Cell, Color, Frame, Row};
 
 pub use glyphon::FontSystem as Fonts;
@@ -18,16 +20,36 @@ pub use glyphon::FontSystem as Fonts;
 pub const MARGIN: f32 = 6.0;
 const LINE_FACTOR: f32 = 1.28;
 
-/// Lo que se dibuja encima de la pantalla del programa.
-#[derive(Default)]
-pub struct Overlay<'a> {
+/// Un panel visible y lo que se dibuja encima de su pantalla.
+pub struct Pane<'a> {
+    pub id: PaneId,
+    /// Zona que ocupa, en píxeles.
+    pub area: Rect,
+    pub frame: &'a Frame,
     /// Celda seleccionada.
     pub selected: Option<&'a dyn Fn(u16, u16) -> bool>,
+    /// Con foco se rellena el cursor; sin él solo su contorno.
     pub focused: bool,
     /// Texto que se está componiendo con el método de entrada.
     pub preedit: &'a str,
-    /// Aviso en la última fila.
+    /// Aviso en la parte baja del panel.
     pub banner: Option<&'a str>,
+}
+
+pub struct Palette<'a> {
+    pub query: &'a str,
+    /// Nombre y atajo.
+    pub items: &'a [(&'a str, &'a str)],
+    pub selected: usize,
+}
+
+/// Todo lo que se ve en la ventana.
+pub struct Scene<'a> {
+    pub panes: &'a [Pane<'a>],
+    /// Títulos de pestañas; vacío si solo hay una.
+    pub tabs: &'a [String],
+    pub active_tab: usize,
+    pub palette: Option<Palette<'a>>,
 }
 
 /// Texto con un mismo color, peso e inclinación.
@@ -85,6 +107,12 @@ pub fn cell_colors(theme: &Theme, cell: &Cell) -> (Rgb, Option<Rgb>) {
 /// Tramo pendiente de componer: columna, ancho natural y trozos.
 type Segment = (usize, bool, Vec<(String, Look)>);
 
+/// Filas compuestas de un panel.
+type Rows = Vec<Vec<(usize, Buffer)>>;
+
+/// Texto suelto (aviso, pestaña, paleta): posición, recorte y contenido.
+type Label = (f32, f32, Rect, Buffer);
+
 pub struct GridRenderer {
     fonts: FontSystem,
     swash: SwashCache,
@@ -97,8 +125,8 @@ pub struct GridRenderer {
     font: Font,
     theme: Theme,
     scale: f32,
-    /// Por fila, los tramos con su columna inicial.
-    rows: Vec<Vec<(usize, Buffer)>>,
+    /// Por panel y fila, los tramos con su columna inicial.
+    panes: HashMap<PaneId, Rows>,
     cell: (f32, f32),
     stale: bool,
 }
@@ -130,7 +158,7 @@ impl GridRenderer {
             font,
             theme,
             scale,
-            rows: Vec::new(),
+            panes: HashMap::new(),
             cell: (1.0, 1.0),
             stale: true,
         };
@@ -153,6 +181,15 @@ impl GridRenderer {
 
     pub fn margin(&self) -> f32 {
         (MARGIN * self.scale).round()
+    }
+
+    pub fn tab_bar_height(&self) -> f32 {
+        (self.cell.1 + self.margin() * 1.5).round()
+    }
+
+    /// Índice de la pestaña bajo la coordenada horizontal.
+    pub fn tab_at(x: f32, width: f32, count: usize) -> usize {
+        ((x / width.max(1.0) * count as f32) as usize).min(count.saturating_sub(1))
     }
 
     fn font_px(&self) -> f32 {
@@ -250,93 +287,214 @@ impl GridRenderer {
         }
     }
 
-    pub fn draw(
-        &mut self,
-        device: &wgpu::Device,
-        queue: &wgpu::Queue,
-        view: &wgpu::TextureView,
-        size: (u32, u32),
-        frame: &Frame,
-        overlay: &Overlay<'_>,
-    ) -> Result<(), Box<dyn std::error::Error>> {
-        let fresh = std::mem::take(&mut self.stale) || self.rows.len() != frame.rows.len();
-        self.rows.resize_with(frame.rows.len(), Vec::new);
-        for (i, row) in frame.rows.iter().enumerate() {
-            if row.dirty || fresh {
-                self.rows[i] = self.shape(row);
-            }
-        }
+    fn label(&mut self, text: &str, color: Rgb, x: f32, y: f32, clip: Rect) -> Label {
+        let look = Look { color, bold: false, italic: false };
+        (x, y, clip, self.compose(&[(text.to_owned(), look)], false))
+    }
+
+    /// Fondos, subrayados, selección y cursor de un panel.
+    fn pane_quads(&self, size: (u32, u32), pane: &Pane<'_>, below: &mut Vec<Instance>, above: &mut Vec<Instance>) {
         let (cw, ch) = self.cell;
         let margin = self.margin();
-        let line = (self.scale).max(1.0).round();
-        let at = |col: usize, row: usize| (margin + col as f32 * cw, margin + row as f32 * ch);
-
-        // Debajo del texto: fondos, subrayados y selección.
-        let mut quads = Vec::new();
-        for (y, row) in frame.rows.iter().enumerate() {
+        let line = self.scale.max(1.0).round();
+        let at = |col: usize, row: usize| (pane.area.x + margin + col as f32 * cw, pane.area.y + margin + row as f32 * ch);
+        for (y, row) in pane.frame.rows.iter().enumerate() {
             for (x, cell) in row.cells.iter().enumerate() {
                 let (px, py) = at(x, y);
                 let (fg, bg) = cell_colors(&self.theme, cell);
                 // Bordes en píxeles enteros: sin huecos ni solapes entre celdas.
                 let (px, width) = (px.round(), at(x + 1, y).0.round() - px.round());
                 if let Some(bg) = bg {
-                    quads.push(self.rect(size, [px, py, width, ch], bg, 1.0));
+                    below.push(self.rect(size, [px, py, width, ch], bg, 1.0));
                 }
                 if cell.attrs.underline {
-                    quads.push(self.rect(size, [px, py + ch - 2.0 * line, width, line], fg, 1.0));
+                    below.push(self.rect(size, [px, py + ch - 2.0 * line, width, line], fg, 1.0));
                 }
-                if overlay.selected.is_some_and(|f| f(x as u16, y as u16)) {
-                    quads.push(self.rect(size, [px, py, width, ch], self.theme.selection, 0.75));
+                if pane.selected.is_some_and(|f| f(x as u16, y as u16)) {
+                    below.push(self.rect(size, [px, py, width, ch], self.theme.selection, 0.75));
                 }
             }
         }
-        let below = quads.len() as u32;
-
-        // Encima: cursor, composición y aviso.
-        let cursor = frame.cursor;
-        let (cx, cy) = at(usize::from(cursor.col), usize::from(cursor.row));
-        if cursor.visible && overlay.preedit.is_empty() {
+        let cursor = pane.frame.cursor;
+        if cursor.visible && pane.preedit.is_empty() {
+            let (cx, cy) = at(usize::from(cursor.col), usize::from(cursor.row));
             let color = self.theme.cursor;
-            if overlay.focused {
-                quads.push(self.rect(size, [cx, cy, cw, ch], color, 0.55));
+            if pane.focused {
+                above.push(self.rect(size, [cx, cy, cw, ch], color, 0.55));
             } else {
-                // Sin foco, solo el contorno.
-                for (x, y, w, h) in [(cx, cy, cw, line), (cx, cy + ch - line, cw, line), (cx, cy, line, ch), (cx + cw - line, cy, line, ch)] {
-                    quads.push(self.rect(size, [x, y, w, h], color, 1.0));
+                for edge in [[cx, cy, cw, line], [cx, cy + ch - line, cw, line], [cx, cy, line, ch], [cx + cw - line, cy, line, ch]] {
+                    above.push(self.rect(size, edge, color, 1.0));
                 }
             }
         }
-        let cursor_end = quads.len() as u32;
+    }
 
-        let mut extras: Vec<(f32, f32, Buffer)> = Vec::new();
-        if !overlay.preedit.is_empty() {
-            let look = Look { color: self.theme.foreground, bold: false, italic: false };
-            let buffer = self.compose(&[(overlay.preedit.to_owned(), look)], true);
-            let width = buffer.layout_runs().map(|r| r.line_w).fold(cw, f32::max);
-            quads.push(self.rect(size, [cx, cy, width, ch], self.theme.selection, 1.0));
-            extras.push((cx, cy, buffer));
+    pub fn draw(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        view: &wgpu::TextureView,
+        size: (u32, u32),
+        scene: &Scene<'_>,
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        if std::mem::take(&mut self.stale) {
+            self.panes.clear();
         }
-        if let Some(message) = overlay.banner {
-            let top = (size.1 as f32 - ch - margin).max(0.0);
-            quads.push(self.rect(size, [0.0, top, size.0 as f32, ch + margin], Rgb(0x6b, 0x4e, 0x00), 1.0));
-            let look = Look { color: Rgb(255, 255, 255), bold: false, italic: false };
-            extras.push((margin, top + margin / 2.0, self.compose(&[(message.to_owned(), look)], true)));
+        // Solo se guardan los paneles visibles; al volver a uno se compone de nuevo.
+        self.panes.retain(|id, _| scene.panes.iter().any(|p| p.id == *id));
+        for pane in scene.panes {
+            let mut rows = self.panes.remove(&pane.id).unwrap_or_default();
+            let fresh = rows.len() != pane.frame.rows.len();
+            rows.resize_with(pane.frame.rows.len(), Vec::new);
+            for (target, row) in rows.iter_mut().zip(&pane.frame.rows) {
+                if row.dirty || fresh {
+                    *target = self.shape(row);
+                }
+            }
+            self.panes.insert(pane.id, rows);
         }
-        self.rects.upload(device, queue, &quads);
+
+        let (cw, ch) = self.cell;
+        let margin = self.margin();
+        let (width, height) = (size.0 as f32, size.1 as f32);
+        // Capas: bajo el texto, sobre el texto y ventana emergente.
+        let (mut below, mut above, mut popup) = (Vec::new(), Vec::new(), Vec::new());
+        let mut labels: Vec<Label> = Vec::new();
+        let mut popup_labels: Vec<Label> = Vec::new();
+
+        let split = scene.panes.len() > 1;
+        for pane in scene.panes {
+            let a = pane.area;
+            if split {
+                // Línea de separación a la izquierda y arriba; la del panel con foco destaca.
+                let color = if pane.focused { self.theme.cursor } else { Rgb(0x30, 0x30, 0x30) };
+                let t = self.scale.max(1.0).round();
+                for edge in [[a.x - t, a.y, t, a.h], [a.x, a.y - t, a.w, t], [a.x + a.w, a.y, t, a.h], [a.x, a.y + a.h, a.w, t]] {
+                    let alpha = if pane.focused { 0.8 } else { 1.0 };
+                    if pane.focused {
+                        above.push(self.rect(size, edge, color, alpha));
+                    } else {
+                        below.push(self.rect(size, edge, color, alpha));
+                    }
+                }
+            }
+            self.pane_quads(size, pane, &mut below, &mut above);
+            if !pane.preedit.is_empty() {
+                let x = a.x + margin + f32::from(pane.frame.cursor.col) * cw;
+                let y = a.y + margin + f32::from(pane.frame.cursor.row) * ch;
+                let label = self.label(pane.preedit, self.theme.foreground, x, y, a);
+                let w = label.3.layout_runs().map(|r| r.line_w).fold(cw, f32::max);
+                popup.push(self.rect(size, [x, y, w, ch], self.theme.selection, 1.0));
+                popup_labels.push(label);
+            }
+            if let Some(message) = pane.banner {
+                let top = (a.y + a.h - ch - margin).max(a.y);
+                popup.push(self.rect(size, [a.x, top, a.w, ch + margin], Rgb(0x6b, 0x4e, 0x00), 1.0));
+                popup_labels.push(self.label(message, Rgb(255, 255, 255), a.x + margin, top + margin / 2.0, a));
+            }
+        }
+
+        if scene.tabs.len() > 1 {
+            let bar = self.tab_bar_height();
+            let each = width / scene.tabs.len() as f32;
+            below.push(self.rect(size, [0.0, 0.0, width, bar], Rgb(0x12, 0x12, 0x12), 1.0));
+            for (i, title) in scene.tabs.iter().enumerate() {
+                let x = i as f32 * each;
+                let active = i == scene.active_tab;
+                if active {
+                    below.push(self.rect(size, [x, 0.0, each, bar], Rgb(0x24, 0x24, 0x24), 1.0));
+                    below.push(self.rect(size, [x, bar - 2.0 * self.scale, each, 2.0 * self.scale], self.theme.cursor, 1.0));
+                }
+                let color = if active { self.theme.foreground } else { Rgb(0x8a, 0x8a, 0x8a) };
+                let text = format!("{} {title}", i + 1);
+                let clip = Rect { x: x + margin, y: 0.0, w: (each - 2.0 * margin).max(0.0), h: bar };
+                labels.push(self.label(&text, color, x + margin, (bar - ch) / 2.0, clip));
+            }
+        }
+
+        if let Some(palette) = &scene.palette {
+            let box_w = (cw * 56.0).min(width - 2.0 * margin);
+            let visible = (((height * 0.7) / ch) as usize).saturating_sub(2).clamp(1, 12);
+            let first = palette.selected.saturating_sub(visible - 1);
+            let shown: Vec<_> = palette.items.iter().enumerate().skip(first).take(visible).collect();
+            let box_h = ch * (shown.len().max(1) as f32 + 1.0) + 3.0 * margin;
+            let x = ((width - box_w) / 2.0).round();
+            let y = (height * 0.12).round();
+            let clip = Rect { x, y, w: box_w, h: box_h };
+            // Las filas y avisos que queden debajo no deben transparentarse.
+            popup.clear();
+            popup_labels.clear();
+            popup.push(self.rect(size, [x - 1.0, y - 1.0, box_w + 2.0, box_h + 2.0], Rgb(0x44, 0x44, 0x44), 1.0));
+            popup.push(self.rect(size, [x, y, box_w, box_h], Rgb(0x14, 0x14, 0x14), 1.0));
+            let prompt = format!("› {}▏", palette.query);
+            popup_labels.push(self.label(&prompt, self.theme.cursor, x + margin, y + margin, clip));
+            if shown.is_empty() {
+                popup_labels.push(self.label("Sin coincidencias", Rgb(0x8a, 0x8a, 0x8a), x + margin, y + 2.0 * margin + ch, clip));
+            }
+            for (line, (index, (name, shortcut))) in shown.into_iter().enumerate() {
+                let row_y = y + 2.0 * margin + ch * (line as f32 + 1.0);
+                if index == palette.selected {
+                    popup.push(self.rect(size, [x, row_y, box_w, ch], self.theme.selection, 1.0));
+                }
+                popup_labels.push(self.label(name, self.theme.foreground, x + margin, row_y, clip));
+                let hint_x = x + box_w - margin - cw * shortcut.chars().count() as f32;
+                popup_labels.push(self.label(shortcut, Rgb(0x9a, 0x9a, 0x9a), hint_x, row_y, clip));
+            }
+        }
+
+        let below_end = below.len() as u32;
+        let above_end = below_end + above.len() as u32;
+        let end = above_end + popup.len() as u32;
+        below.extend(above);
+        below.extend(popup);
+        self.rects.upload(device, queue, &below);
 
         self.viewport.update(queue, Resolution { width: size.0, height: size.1 });
-        let bounds = TextBounds { left: 0, top: 0, right: size.0 as i32, bottom: size.1 as i32 };
         let fg = self.theme.foreground;
         let default_color = GColor::rgb(fg.0, fg.1, fg.2);
-        let area = move |left: f32, top: f32, buffer| TextArea { buffer, left, top, scale: 1.0, bounds, default_color, custom_glyphs: &[] };
-        let areas = self.rows.iter().enumerate().flat_map(|(y, segments)| {
-            segments.iter().map(move |(col, buffer)| {
-                let (px, py) = (margin + *col as f32 * cw, margin + y as f32 * ch);
-                area(px, py, buffer)
-            })
+        fn area<'b>(left: f32, top: f32, clip: Rect, buffer: &'b Buffer, default_color: GColor) -> TextArea<'b> {
+            let bounds = TextBounds {
+                left: clip.x as i32,
+                top: clip.y as i32,
+                right: (clip.x + clip.w) as i32,
+                bottom: (clip.y + clip.h) as i32,
+            };
+            TextArea { buffer, left, top, scale: 1.0, bounds, default_color, custom_glyphs: &[] }
+        }
+        let panes = &self.panes;
+        let mut areas = Vec::new();
+        // Con la paleta abierta, el texto que quedaría encima de ella se omite.
+        let hidden = scene.palette.as_ref().map(|palette| {
+            let lines = palette.items.len().clamp(1, 12) as f32 + 1.0;
+            let box_w = (cw * 56.0).min(width - 2.0 * margin);
+            Rect { x: (width - box_w) / 2.0, y: height * 0.12, w: box_w, h: ch * lines + 3.0 * margin }
         });
+        for pane in scene.panes {
+            let Some(rows) = panes.get(&pane.id) else { continue };
+            for (y, segments) in rows.iter().enumerate() {
+                for (col, buffer) in segments {
+                    let (px, py) = (pane.area.x + margin + *col as f32 * cw, pane.area.y + margin + y as f32 * ch);
+                    let mut clips = vec![pane.area];
+                    if let Some(cover) = hidden
+                        && py + ch > cover.y
+                        && py < cover.y + cover.h
+                    {
+                        // Se recorta a lo que queda a izquierda y derecha de la paleta.
+                        let a = pane.area;
+                        clips = vec![
+                            Rect { w: (cover.x - a.x).clamp(0.0, a.w), ..a },
+                            Rect { x: (cover.x + cover.w).max(a.x), w: (a.x + a.w - (cover.x + cover.w).max(a.x)).max(0.0), ..a },
+                        ];
+                    }
+                    for clip in clips.into_iter().filter(|c| c.w > 0.0) {
+                        areas.push(area(px, py, clip, buffer, default_color));
+                    }
+                }
+            }
+        }
+        areas.extend(labels.iter().map(|(x, y, clip, buffer)| area(*x, *y, *clip, buffer, default_color)));
         self.text.prepare(device, queue, &mut self.fonts, &mut self.atlas, &self.viewport, areas, &mut self.swash)?;
-        let areas = extras.iter().map(|(x, y, buffer)| area(*x, *y, buffer));
+        let areas = popup_labels.iter().map(|(x, y, clip, buffer)| area(*x, *y, *clip, buffer, default_color));
         self.overlay_text.prepare(device, queue, &mut self.fonts, &mut self.atlas, &self.viewport, areas, &mut self.swash)?;
 
         let bg = self.theme.background;
@@ -361,10 +519,10 @@ impl GridRenderer {
                 occlusion_query_set: None,
                 multiview_mask: None,
             });
-            self.rects.draw(&mut pass, 0..below);
+            self.rects.draw(&mut pass, 0..below_end);
             self.text.render(&self.atlas, &self.viewport, &mut pass)?;
-            self.rects.draw(&mut pass, below..cursor_end);
-            self.rects.draw(&mut pass, cursor_end..quads.len() as u32);
+            self.rects.draw(&mut pass, below_end..above_end);
+            self.rects.draw(&mut pass, above_end..end);
             self.overlay_text.render(&self.atlas, &self.viewport, &mut pass)?;
         }
         queue.submit(Some(encoder.finish()));

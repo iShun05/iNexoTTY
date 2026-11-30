@@ -1,0 +1,126 @@
+//! Paleta de órdenes: filtrado y selección.
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Action {
+    NewTab,
+    SplitRight,
+    SplitDown,
+    ClosePane,
+    NextTab,
+    PreviousTab,
+    FocusLeft,
+    FocusRight,
+    FocusUp,
+    FocusDown,
+    Copy,
+    Paste,
+    ZoomIn,
+    ZoomOut,
+    ZoomReset,
+    OpenConfig,
+}
+
+/// Orden, nombre visible y atajo de macOS.
+pub const ACTIONS: [(Action, &str, &str); 16] = [
+    (Action::NewTab, "Nueva pestaña", "⌘T"),
+    (Action::SplitRight, "Dividir a la derecha", "⌘D"),
+    (Action::SplitDown, "Dividir abajo", "⇧⌘D"),
+    (Action::ClosePane, "Cerrar panel", "⌘W"),
+    (Action::NextTab, "Pestaña siguiente", "⇧⌘]"),
+    (Action::PreviousTab, "Pestaña anterior", "⇧⌘["),
+    (Action::FocusLeft, "Ir al panel izquierdo", "⌥⌘←"),
+    (Action::FocusRight, "Ir al panel derecho", "⌥⌘→"),
+    (Action::FocusUp, "Ir al panel de arriba", "⌥⌘↑"),
+    (Action::FocusDown, "Ir al panel de abajo", "⌥⌘↓"),
+    (Action::Copy, "Copiar", "⌘C"),
+    (Action::Paste, "Pegar", "⌘V"),
+    (Action::ZoomIn, "Letra más grande", "⌘+"),
+    (Action::ZoomOut, "Letra más pequeña", "⌘−"),
+    (Action::ZoomReset, "Tamaño de letra original", "⌘0"),
+    (Action::OpenConfig, "Abrir configuración", "⌘,"),
+];
+
+/// Minúsculas sin tildes, para que «pestana» encuentre «Pestaña».
+fn fold(text: &str) -> impl Iterator<Item = char> + '_ {
+    text.chars().flat_map(char::to_lowercase).map(|c| match c {
+        'á' => 'a',
+        'é' => 'e',
+        'í' => 'i',
+        'ó' => 'o',
+        'ú' | 'ü' => 'u',
+        'ñ' => 'n',
+        other => other,
+    })
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct Palette {
+    pub query: String,
+    pub selected: usize,
+}
+
+impl Palette {
+    /// Órdenes que coinciden: primero las que contienen el texto, luego sus letras en orden.
+    pub fn matches(&self) -> Vec<(Action, &'static str, &'static str)> {
+        let query: String = fold(self.query.trim()).collect();
+        let (mut direct, mut loose) = (Vec::new(), Vec::new());
+        for entry in ACTIONS {
+            let name: String = fold(entry.1).collect();
+            if name.contains(&query) {
+                direct.push(entry);
+            } else {
+                let mut letters = name.chars();
+                if query.chars().filter(|c| !c.is_whitespace()).all(|q| letters.any(|n| n == q)) {
+                    loose.push(entry);
+                }
+            }
+        }
+        direct.extend(loose);
+        direct
+    }
+
+    pub fn edit(&mut self, change: impl FnOnce(&mut String)) {
+        change(&mut self.query);
+        self.selected = 0;
+    }
+
+    pub fn step(&mut self, delta: isize) {
+        let count = self.matches().len() as isize;
+        if count > 0 {
+            self.selected = (self.selected as isize + delta).rem_euclid(count) as usize;
+        }
+    }
+
+    pub fn chosen(&self) -> Option<Action> {
+        self.matches().get(self.selected).map(|m| m.0)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn filtra_sin_tildes_y_por_letras() {
+        let mut p = Palette::default();
+        assert_eq!(p.matches().len(), ACTIONS.len());
+        p.edit(|q| q.push_str("PESTANA"));
+        assert_eq!(p.chosen(), Some(Action::NewTab));
+        assert_eq!(p.matches().len(), 3);
+        p.edit(|q| *q = "dvab".into());
+        assert_eq!(p.chosen(), Some(Action::SplitDown));
+        p.edit(|q| *q = "zzz".into());
+        assert_eq!(p.chosen(), None);
+        p.step(1);
+        assert_eq!(p.selected, 0);
+    }
+
+    #[test]
+    fn seleccion_circular_y_reinicio() {
+        let mut p = Palette::default();
+        p.step(-1);
+        assert_eq!(p.chosen(), Some(Action::OpenConfig));
+        p.edit(|q| q.push('c'));
+        assert_eq!(p.selected, 0);
+    }
+}

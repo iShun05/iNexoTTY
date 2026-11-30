@@ -1,6 +1,7 @@
-//! Ventana, entrada y dibujo.
+//! Ventana: pestañas, paneles, entrada y dibujo.
 
 use std::{
+    collections::HashMap,
     error::Error,
     path::PathBuf,
     sync::Arc,
@@ -11,16 +12,19 @@ use std::{
 use tty_config::Config;
 use tty_core::{
     input::{Key, MouseAction, MouseButton as Button, Mods, encode_key, encode_mouse, encode_paste, paste_needs_confirmation},
+    layout::{Axis, Closed, Direction, PaneId, Rect, Workspace},
+    palette::{Action, Palette},
     selection::{Point, Selector},
     session::{Session, Status},
 };
 use tty_pty::Command;
-use tty_render::{Fonts, GridRenderer, Overlay};
+use tty_render::{Fonts, GridRenderer, Scene};
 use tty_vt::{Frame, MouseMode, Size};
 use tty_vt_ghostty::GhosttyEngine;
 use winit::{
     application::ApplicationHandler,
     dpi::{LogicalSize, PhysicalPosition, PhysicalSize},
+    keyboard::{Key as WKey, KeyCode, NamedKey, PhysicalKey},
     event::{ElementState, Ime, KeyEvent, MouseButton, MouseScrollDelta, WindowEvent},
     event_loop::{ActiveEventLoop, ControlFlow, EventLoopProxy},
     keyboard::ModifiersState,
@@ -30,13 +34,16 @@ use winit::{
 
 use crate::keys;
 
-/// Plazo para repetir ⌘V y confirmar un pegado de varias líneas.
-const PASTE_CONFIRM: Duration = Duration::from_secs(5);
+/// Plazo para repetir la orden y confirmar un pegado o un cierre.
+const CONFIRM: Duration = Duration::from_secs(5);
+/// Tamaño mínimo de un panel que se quiere dividir.
+const MIN_SPLIT_COLS: u16 = 20;
+const MIN_SPLIT_ROWS: u16 = 6;
 
 #[derive(Debug)]
 pub enum Event {
-    /// La sesión tiene pantalla nueva.
-    Session,
+    /// La sesión de un panel tiene pantalla nueva.
+    Session(PaneId),
     /// El archivo de configuración cambió.
     Config,
 }
@@ -51,15 +58,28 @@ struct Gpu {
 
 struct State {
     gpu: Gpu,
-    session: Session,
-    size: Size,
     // Debe soltarse después de la superficie.
     window: Arc<Window>,
 }
 
+struct PaneState {
+    session: Session,
+    frame: Frame,
+    status: Status,
+    size: Size,
+    area: Rect,
+    selector: Selector,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Closing {
+    Pane(PaneId),
+    Window,
+}
+
 pub struct App {
     started: Instant,
-    /// Modo de medición: sale tras el primer fotograma.
+    /// Modo de medición: sale tras el primer fotograma con texto.
     bench: bool,
     first_frame_reported: bool,
     proxy: EventLoopProxy<Event>,
@@ -70,17 +90,19 @@ pub struct App {
     // Mantiene vivo el observador del archivo.
     _watcher: Option<Box<dyn std::any::Any>>,
     state: Option<State>,
-    frame: Frame,
-    status: Status,
+    workspace: Workspace,
+    panes: HashMap<PaneId, PaneState>,
+    palette: Option<Palette>,
     modifiers: ModifiersState,
     focused: bool,
     preedit: String,
-    selector: Selector,
     mouse: PhysicalPosition<f64>,
-    mouse_down: Option<Button>,
+    /// Botón pulsado y panel donde empezó (para arrastres).
+    mouse_down: Option<(Button, PaneId)>,
     mouse_cell: (u16, u16),
     scroll_rest: f64,
-    pending_paste: Option<(Instant, String)>,
+    pending_paste: Option<(Instant, PaneId, String)>,
+    pending_close: Option<(Instant, Closing)>,
     zoom: f32,
     error: Option<String>,
 }
@@ -106,17 +128,18 @@ impl App {
             config_error,
             _watcher: None,
             state: None,
-            frame: Frame::default(),
-            status: Status::default(),
+            workspace: Workspace::default(),
+            panes: HashMap::new(),
+            palette: None,
             modifiers: ModifiersState::empty(),
             focused: true,
             preedit: String::new(),
-            selector: Selector::default(),
             mouse: PhysicalPosition::new(0.0, 0.0),
             mouse_down: None,
             mouse_cell: (0, 0),
             scroll_rest: 0.0,
             pending_paste: None,
+            pending_close: None,
             zoom: 0.0,
             error: None,
         }
@@ -126,13 +149,13 @@ impl App {
         self.error.map_or(Ok(()), |e| Err(e.into()))
     }
 
-    fn command(&self) -> Command {
+    fn command(&self, cwd: Option<PathBuf>) -> Command {
         let mut command = Command::default();
         if let Some((program, args)) = self.config.shell.split_first() {
             command.program = Some(program.clone());
             command.args = args.to_vec();
         }
-        command.cwd = std::env::var_os("HOME").map(PathBuf::from);
+        command.cwd = cwd.filter(|d| d.is_dir()).or_else(|| std::env::var_os("HOME").map(PathBuf::from));
         command.env = vec![
             ("COLORTERM".into(), "truecolor".into()),
             ("TERM_PROGRAM".into(), "iNexoTTY".into()),
@@ -186,16 +209,6 @@ impl App {
             self.config.theme.clone(),
             window.scale_factor() as f32,
         );
-        let size = grid_size(physical, &renderer);
-        let (proxy, scrollback) = (self.proxy.clone(), self.config.scrollback);
-        let session = Session::spawn(
-            self.command(),
-            size,
-            move |size| GhosttyEngine::new(size, scrollback).map_err(|e| e.to_string()),
-            move || {
-                let _ = proxy.send_event(Event::Session);
-            },
-        )?;
         if let Some(path) = &self.config_path {
             let proxy = self.proxy.clone();
             self._watcher = tty_config::watch(path, move || {
@@ -204,7 +217,7 @@ impl App {
             .map(|w| Box::new(w) as Box<dyn std::any::Any>);
         }
         window.request_redraw();
-        Ok(State { gpu: Gpu { device, queue, surface, config, renderer }, session, size, window })
+        Ok(State { gpu: Gpu { device, queue, surface, config, renderer }, window })
     }
 
     fn apply_option_key(&self, window: &Window) {
@@ -223,22 +236,38 @@ impl App {
         }
     }
 
-    /// Reconfigura el render y la rejilla tras cambiar tamaño, fuente o tema.
-    fn relayout(&mut self, rebuild_font: bool) {
-        let font = self.font();
-        let theme = self.config.theme.clone();
-        let Some(state) = &mut self.state else { return };
-        if rebuild_font {
-            state.gpu.renderer.configure(font, theme, state.window.scale_factor() as f32);
-        }
-        let physical = state.window.inner_size();
-        let size = grid_size(physical, &state.gpu.renderer);
-        if size != state.size {
-            state.size = size;
-            state.session.resize(size);
-            self.selector.clear();
+    /// Zona de paneles: la ventana menos la barra de pestañas.
+    fn content_area(&self) -> Option<Rect> {
+        let state = self.state.as_ref()?;
+        let size = state.window.inner_size();
+        let bar = if self.workspace.tabs.len() > 1 { state.gpu.renderer.tab_bar_height() } else { 0.0 };
+        Some(Rect { x: 0.0, y: bar, w: size.width as f32, h: (size.height as f32 - bar).max(1.0) })
+    }
+
+    /// Coloca los paneles de la pestaña activa y ajusta sus rejillas.
+    fn relayout(&mut self) {
+        let Some(area) = self.content_area() else { return };
+        let Some(state) = &self.state else { return };
+        let gap = (state.window.scale_factor() as f32).max(1.0).round();
+        for (id, rect) in self.workspace.tab().map(|t| t.layout(area, gap)).unwrap_or_default() {
+            let Some(pane) = self.panes.get_mut(&id) else { continue };
+            let size = grid_size(rect, &state.gpu.renderer);
+            pane.area = rect;
+            if size != pane.size {
+                pane.size = size;
+                pane.session.resize(size);
+                pane.selector.clear();
+            }
         }
         state.window.request_redraw();
+    }
+
+    fn reconfigure(&mut self) {
+        let (font, theme) = (self.font(), self.config.theme.clone());
+        if let Some(state) = &mut self.state {
+            state.gpu.renderer.configure(font, theme, state.window.scale_factor() as f32);
+        }
+        self.relayout();
     }
 
     fn reload_config(&mut self) {
@@ -250,13 +279,182 @@ impl App {
                 if let Some(state) = &self.state {
                     self.apply_option_key(&state.window);
                 }
-                self.relayout(true);
+                self.reconfigure();
             }
             // Se conserva la configuración anterior.
             Err(error) => {
                 self.config_error = Some(error);
                 self.redraw();
             }
+        }
+    }
+
+    /// Lanza la sesión de un panel recién creado en el árbol.
+    fn spawn_pane(&mut self, id: PaneId, cwd: Option<PathBuf>) -> Result<(), Box<dyn Error>> {
+        // El programa arranca ya con el tamaño que tendrá su panel.
+        let planned = self.content_area().zip(self.workspace.tab()).and_then(|(area, tab)| {
+            let rect = tab.layout(area, 1.0).into_iter().find(|(pane, _)| *pane == id)?.1;
+            Some(grid_size(rect, &self.state.as_ref()?.gpu.renderer))
+        });
+        let size = planned.unwrap_or(Size { cols: 80, rows: 24 });
+        let (proxy, scrollback) = (self.proxy.clone(), self.config.scrollback);
+        let session = Session::spawn(
+            self.command(cwd),
+            size,
+            move |size| GhosttyEngine::new(size, scrollback).map_err(|e| e.to_string()),
+            move || {
+                let _ = proxy.send_event(Event::Session(id));
+            },
+        )?;
+        let pane = PaneState {
+            session,
+            frame: Frame::default(),
+            status: Status::default(),
+            size,
+            area: Rect::default(),
+            selector: Selector::default(),
+        };
+        self.panes.insert(id, pane);
+        Ok(())
+    }
+
+    fn focused_pane(&self) -> Option<&PaneState> {
+        self.panes.get(&self.workspace.focused()?)
+    }
+
+    fn focused_pane_mut(&mut self) -> Option<&mut PaneState> {
+        self.panes.get_mut(&self.workspace.focused()?)
+    }
+
+    fn open(&mut self, split: Option<Axis>) {
+        let cwd = self.focused_pane().and_then(|p| p.status.cwd.clone());
+        let id = match split {
+            None => Some(self.workspace.new_tab()),
+            Some(axis) => {
+                let fits = self.focused_pane().is_some_and(|p| match axis {
+                    Axis::Columns => p.size.cols >= MIN_SPLIT_COLS,
+                    Axis::Rows => p.size.rows >= MIN_SPLIT_ROWS,
+                });
+                if fits { self.workspace.split(axis) } else { None }
+            }
+        };
+        let Some(id) = id else { return };
+        match self.spawn_pane(id, cwd) {
+            Ok(()) => {
+                self.report_focus_change();
+                self.relayout();
+            }
+            Err(error) => {
+                self.workspace.close(id);
+                self.config_error = Some(format!("no se pudo abrir la shell: {error}"));
+                self.relayout();
+            }
+        }
+    }
+
+    /// Cierra un panel; si tiene un programa en marcha pide repetir la orden.
+    fn close_pane(&mut self, event_loop: &ActiveEventLoop, id: PaneId) {
+        let busy = self.panes.get(&id).is_some_and(|p| p.session.busy());
+        if busy && !self.confirmed(Closing::Pane(id)) {
+            return;
+        }
+        self.remove_pane(event_loop, id);
+    }
+
+    fn remove_pane(&mut self, event_loop: &ActiveEventLoop, id: PaneId) {
+        let closed = self.workspace.close(id);
+        self.panes.remove(&id);
+        match closed {
+            Closed::Everything => event_loop.exit(),
+            Closed::Unknown => {}
+            Closed::Pane | Closed::Tab => self.relayout(),
+        }
+    }
+
+    fn close_window(&mut self, event_loop: &ActiveEventLoop) {
+        if self.panes.values().any(|p| p.session.busy()) && !self.confirmed(Closing::Window) {
+            return;
+        }
+        event_loop.exit();
+    }
+
+    fn confirmed(&mut self, what: Closing) -> bool {
+        if self.pending_close.is_some_and(|(at, pending)| pending == what && at.elapsed() < CONFIRM) {
+            self.pending_close = None;
+            return true;
+        }
+        self.pending_close = Some((Instant::now(), what));
+        self.redraw();
+        false
+    }
+
+    /// Avisa a los programas que piden saber si tienen el foco.
+    fn report_focus(&self, id: Option<PaneId>, focused: bool) {
+        if let Some(pane) = id.and_then(|id| self.panes.get(&id))
+            && pane.status.modes.focus_events
+        {
+            pane.session.input(if focused { b"\x1b[I".to_vec() } else { b"\x1b[O".to_vec() });
+        }
+    }
+
+    fn report_focus_change(&mut self) {
+        self.preedit.clear();
+        self.pending_paste = None;
+        self.redraw();
+    }
+
+    /// Ejecuta un cambio de foco o pestaña y avisa a los paneles afectados.
+    fn refocus(&mut self, change: impl FnOnce(&mut Workspace, Rect)) {
+        let Some(area) = self.content_area() else { return };
+        let before = self.workspace.focused();
+        change(&mut self.workspace, area);
+        let after = self.workspace.focused();
+        if before != after {
+            self.report_focus(before, false);
+            self.report_focus(after, true);
+            self.report_focus_change();
+        }
+        self.relayout();
+    }
+
+    fn run(&mut self, event_loop: &ActiveEventLoop, action: Action) {
+        let go = |direction: Direction| {
+            move |w: &mut Workspace, area: Rect| {
+                if let Some(id) = w.tab().and_then(|t| t.neighbor(area, direction)) {
+                    w.focus(id);
+                }
+            }
+        };
+        match action {
+            Action::NewTab => self.open(None),
+            Action::SplitRight => self.open(Some(Axis::Columns)),
+            Action::SplitDown => self.open(Some(Axis::Rows)),
+            Action::ClosePane => {
+                if let Some(id) = self.workspace.focused() {
+                    self.close_pane(event_loop, id);
+                }
+            }
+            Action::NextTab => self.refocus(|w, _| w.cycle_tab(1)),
+            Action::PreviousTab => self.refocus(|w, _| w.cycle_tab(-1)),
+            Action::FocusLeft => self.refocus(go(Direction::Left)),
+            Action::FocusRight => self.refocus(go(Direction::Right)),
+            Action::FocusUp => self.refocus(go(Direction::Up)),
+            Action::FocusDown => self.refocus(go(Direction::Down)),
+            Action::Copy => self.copy(),
+            Action::Paste => self.paste(),
+            Action::ZoomIn => {
+                self.zoom = (self.zoom + 1.0).min(60.0);
+                self.reconfigure();
+            }
+            Action::ZoomOut => {
+                self.zoom = (self.zoom - 1.0).max(-8.0);
+                self.reconfigure();
+            }
+            Action::ZoomReset => {
+                self.zoom = 0.0;
+                self.reconfigure();
+            }
+            Action::OpenConfig => self.open_config(),
         }
     }
 
@@ -268,22 +466,24 @@ impl App {
         }
     }
 
-    /// Envía entrada del usuario: vuelve al final y quita la selección.
+    /// Envía entrada del usuario al panel con foco: vuelve al final y quita la selección.
     fn send(&mut self, bytes: Vec<u8>) {
-        let Some(state) = &self.state else { return };
-        if self.status.scroll_offset > 0 {
-            state.session.scroll_to_bottom();
+        let had_paste = self.pending_paste.take().is_some();
+        let had_close = self.pending_close.take().is_some();
+        let Some(pane) = self.focused_pane_mut() else { return };
+        if pane.status.scroll_offset > 0 {
+            pane.session.scroll_to_bottom();
         }
-        state.session.input(bytes);
-        let had_selection = self.selector.clear();
-        if self.pending_paste.take().is_some() || had_selection {
-            state.window.request_redraw();
+        pane.session.input(bytes);
+        if pane.selector.clear() || had_paste || had_close {
+            self.redraw();
         }
     }
 
     fn copy(&mut self) {
-        let Some(selection) = self.selector.selection else { return };
-        let text = selection.text(&self.frame);
+        let Some(pane) = self.focused_pane() else { return };
+        let Some(selection) = pane.selector.selection else { return };
+        let text = selection.text(&pane.frame);
         if let Err(error) = arboard::Clipboard::new().and_then(|mut c| c.set_text(text)) {
             eprintln!("no se pudo copiar: {error}");
         }
@@ -297,49 +497,65 @@ impl App {
                 return;
             }
         };
+        let Some(id) = self.workspace.focused() else { return };
+        let Some(modes) = self.panes.get(&id).map(|p| p.status.modes) else { return };
         let confirmed = self
             .pending_paste
             .take()
-            .is_some_and(|(at, pending)| at.elapsed() < PASTE_CONFIRM && pending == text);
-        if !confirmed && self.config.confirm_multiline_paste && paste_needs_confirmation(&text, self.status.modes) {
-            self.pending_paste = Some((Instant::now(), text));
+            .is_some_and(|(at, pane, pending)| at.elapsed() < CONFIRM && pane == id && pending == text);
+        if !confirmed && self.config.confirm_multiline_paste && paste_needs_confirmation(&text, modes) {
+            self.pending_paste = Some((Instant::now(), id, text));
             self.redraw();
             return;
         }
-        let bytes = encode_paste(&text, self.status.modes);
+        let bytes = encode_paste(&text, modes);
         self.send(bytes);
     }
 
-    /// Atajos con ⌘. Devuelve `true` si la tecla se consumió.
-    fn shortcut(&mut self, event_loop: &ActiveEventLoop, event: &KeyEvent) -> bool {
+    /// Orden asociada a un atajo, si lo es.
+    fn shortcut(&self, event: &KeyEvent) -> Option<Option<Action>> {
+        let (shift, alt) = (self.modifiers.shift_key(), self.modifiers.alt_key());
+        // Ctrl+Tab no depende de la distribución del teclado.
+        if self.modifiers.control_key() && event.logical_key == WKey::Named(NamedKey::Tab) {
+            return Some(Some(if shift { Action::PreviousTab } else { Action::NextTab }));
+        }
         let command = if cfg!(target_os = "macos") {
             self.modifiers.super_key()
         } else {
-            self.modifiers.control_key() && self.modifiers.shift_key()
+            self.modifiers.control_key() && shift
         };
         if !command {
-            return false;
+            return None;
         }
-        match keys::character(&event.key_without_modifiers()).map(|c| c.to_ascii_lowercase()) {
-            Some('c') => self.copy(),
-            Some('v') if !event.repeat => self.paste(),
-            Some('w') => event_loop.exit(),
-            Some('+' | '=') => {
-                self.zoom = (self.zoom + 1.0).min(60.0);
-                self.relayout(true);
-            }
-            Some('-') => {
-                self.zoom = (self.zoom - 1.0).max(-8.0);
-                self.relayout(true);
-            }
-            Some('0') => {
-                self.zoom = 0.0;
-                self.relayout(true);
-            }
-            Some(',') => self.open_config(),
+        if alt {
+            let action = match event.logical_key {
+                WKey::Named(NamedKey::ArrowLeft) => Some(Action::FocusLeft),
+                WKey::Named(NamedKey::ArrowRight) => Some(Action::FocusRight),
+                WKey::Named(NamedKey::ArrowUp) => Some(Action::FocusUp),
+                WKey::Named(NamedKey::ArrowDown) => Some(Action::FocusDown),
+                _ => None,
+            };
+            return Some(action);
+        }
+        // Los corchetes se reconocen por posición: en el teclado español requieren Opción.
+        match event.physical_key {
+            PhysicalKey::Code(KeyCode::BracketLeft) if shift => return Some(Some(Action::PreviousTab)),
+            PhysicalKey::Code(KeyCode::BracketRight) if shift => return Some(Some(Action::NextTab)),
             _ => {}
         }
-        true
+        Some(match keys::character(&event.key_without_modifiers()).map(|c| c.to_ascii_lowercase()) {
+            Some('t') => Some(Action::NewTab),
+            Some('d') if shift => Some(Action::SplitDown),
+            Some('d') => Some(Action::SplitRight),
+            Some('w') => Some(Action::ClosePane),
+            Some('c') => Some(Action::Copy),
+            Some('v') if !event.repeat => Some(Action::Paste),
+            Some('+' | '=') => Some(Action::ZoomIn),
+            Some('-') => Some(Action::ZoomOut),
+            Some('0') => Some(Action::ZoomReset),
+            Some(',') => Some(Action::OpenConfig),
+            _ => None,
+        })
     }
 
     fn open_config(&mut self) {
@@ -356,8 +572,60 @@ impl App {
         }
     }
 
+    fn palette_key(&mut self, event_loop: &ActiveEventLoop, event: &KeyEvent) {
+        let Some(palette) = &mut self.palette else { return };
+        match &event.logical_key {
+            WKey::Named(NamedKey::Escape) => self.palette = None,
+            WKey::Named(NamedKey::ArrowUp) => palette.step(-1),
+            WKey::Named(NamedKey::ArrowDown) => palette.step(1),
+            WKey::Named(NamedKey::Backspace) => palette.edit(|q| {
+                q.pop();
+            }),
+            WKey::Named(NamedKey::Enter) => {
+                let chosen = palette.chosen();
+                self.palette = None;
+                if let Some(action) = chosen {
+                    self.run(event_loop, action);
+                }
+            }
+            _ => {
+                if let Some(text) = &event.text {
+                    palette.edit(|q| q.extend(text.chars().filter(|c| !c.is_control())));
+                }
+            }
+        }
+        self.redraw();
+    }
+
     fn key(&mut self, event_loop: &ActiveEventLoop, event: KeyEvent) {
-        if event.state != ElementState::Pressed || self.shortcut(event_loop, &event) {
+        if event.state != ElementState::Pressed {
+            return;
+        }
+        let command = if cfg!(target_os = "macos") { self.modifiers.super_key() } else { self.modifiers.control_key() };
+        // ⇧⌘P abre y cierra la paleta.
+        if command
+            && self.modifiers.shift_key()
+            && keys::character(&event.key_without_modifiers()).is_some_and(|c| c.eq_ignore_ascii_case(&'p'))
+        {
+            self.palette = if self.palette.is_some() { None } else { Some(Palette::default()) };
+            self.redraw();
+            return;
+        }
+        if self.palette.is_some() {
+            self.palette_key(event_loop, &event);
+            return;
+        }
+        // ⌘1…⌘9 eligen pestaña.
+        if command
+            && let Some(n @ 1..=9) = keys::character(&event.key_without_modifiers()).and_then(|c| c.to_digit(10))
+        {
+            self.refocus(|w, _| w.select_tab(n as usize - 1));
+            return;
+        }
+        if let Some(action) = self.shortcut(&event) {
+            if let Some(action) = action {
+                self.run(event_loop, action);
+            }
             return;
         }
         // Mientras se compone texto, las teclas son del método de entrada.
@@ -365,25 +633,26 @@ impl App {
             return;
         }
         let mods = self.mods();
+        let Some(pane) = self.focused_pane_mut() else { return };
+        let modes = pane.status.modes;
         // Mayús + RePág/AvPág recorren el historial.
-        if mods.shift && !self.status.modes.alt_screen {
-            let page = self.state.as_ref().map_or(1, |s| isize::from(s.size.rows as i16).max(2) - 1);
+        if mods.shift && !modes.alt_screen {
+            let page = isize::from(pane.size.rows as i16).max(2) - 1;
             let delta = match keys::named(&event.logical_key) {
                 Some(Key::PageUp) => Some(-page),
                 Some(Key::PageDown) => Some(page),
                 _ => None,
             };
-            if let (Some(delta), Some(state)) = (delta, &self.state) {
-                state.session.scroll(delta);
-                self.selector.clear();
+            if let Some(delta) = delta {
+                pane.session.scroll(delta);
+                pane.selector.clear();
                 return;
             }
         }
         let bytes = if let Some(key) = keys::named(&event.logical_key) {
-            encode_key(key, mods, self.status.modes)
+            encode_key(key, mods, modes)
         } else if mods.ctrl || mods.alt {
-            keys::character(&event.key_without_modifiers())
-                .and_then(|c| encode_key(Key::Char(c), mods, self.status.modes))
+            keys::character(&event.key_without_modifiers()).and_then(|c| encode_key(Key::Char(c), mods, modes))
         } else {
             event.text.as_ref().map(|t| t.as_bytes().to_vec())
         };
@@ -392,39 +661,56 @@ impl App {
         }
     }
 
-    fn cell_at(&self, position: PhysicalPosition<f64>) -> Option<(u16, u16)> {
+    fn pane_at(&self, position: PhysicalPosition<f64>) -> Option<PaneId> {
+        let panes = self.workspace.tab()?.panes();
+        panes.into_iter().find(|id| {
+            self.panes.get(id).is_some_and(|p| p.area.contains(position.x as f32, position.y as f32))
+        })
+    }
+
+    fn cell_in(&self, id: PaneId, position: PhysicalPosition<f64>) -> Option<(u16, u16)> {
         let state = self.state.as_ref()?;
+        let pane = self.panes.get(&id)?;
         let (cw, ch) = state.gpu.renderer.cell_size();
-        let margin = f64::from(state.gpu.renderer.margin());
-        let clamp = |v: f64, size: f32, max: u16| ((v - margin) / f64::from(size)).max(0.0).min(f64::from(max.saturating_sub(1))) as u16;
-        Some((clamp(position.x, cw, state.size.cols), clamp(position.y, ch, state.size.rows)))
+        let margin = state.gpu.renderer.margin();
+        let clamp = |v: f32, size: f32, max: u16| ((v - margin) / size).max(0.0).min(f32::from(max.saturating_sub(1))) as u16;
+        Some((
+            clamp(position.x as f32 - pane.area.x, cw, pane.size.cols),
+            clamp(position.y as f32 - pane.area.y, ch, pane.size.rows),
+        ))
     }
 
     /// `true` si el ratón es para el programa (Mayús fuerza la selección local).
-    fn mouse_to_program(&self) -> bool {
-        self.status.modes.mouse != MouseMode::Off && !self.modifiers.shift_key()
+    fn mouse_to_program(&self, id: PaneId) -> bool {
+        self.panes.get(&id).is_some_and(|p| p.status.modes.mouse != MouseMode::Off) && !self.modifiers.shift_key()
     }
 
-    fn report_mouse(&self, button: Button, action: MouseAction) {
+    fn report_mouse(&self, id: PaneId, button: Button, action: MouseAction) {
         let (col, row) = self.mouse_cell;
-        if let (Some(bytes), Some(state)) = (encode_mouse(button, action, col, row, self.mods(), self.status.modes), &self.state) {
-            state.session.input(bytes);
+        if let Some(pane) = self.panes.get(&id)
+            && let Some(bytes) = encode_mouse(button, action, col, row, self.mods(), pane.status.modes)
+        {
+            pane.session.input(bytes);
         }
     }
 
     fn mouse_moved(&mut self, position: PhysicalPosition<f64>) {
         self.mouse = position;
-        let Some(cell) = self.cell_at(position) else { return };
+        // Un arrastre sigue en el panel donde empezó aunque el puntero salga.
+        let Some(id) = self.mouse_down.map(|(_, id)| id).or_else(|| self.pane_at(position)) else { return };
+        let Some(cell) = self.cell_in(id, position) else { return };
         if cell == self.mouse_cell {
             return;
         }
         self.mouse_cell = cell;
-        if self.selector.dragging() {
-            if self.selector.drag(Point { row: cell.1, col: cell.0 }) {
+        let to_program = self.mouse_to_program(id);
+        let Some(pane) = self.panes.get_mut(&id) else { return };
+        if pane.selector.dragging() {
+            if pane.selector.drag(Point { row: cell.1, col: cell.0 }) {
                 self.redraw();
             }
-        } else if self.mouse_to_program() {
-            self.report_mouse(self.mouse_down.unwrap_or(Button::None), MouseAction::Move);
+        } else if to_program {
+            self.report_mouse(id, self.mouse_down.map_or(Button::None, |(b, _)| b), MouseAction::Move);
         }
     }
 
@@ -435,27 +721,53 @@ impl App {
             MouseButton::Right => Button::Right,
             _ => return,
         };
-        if let Some(cell) = self.cell_at(self.mouse) {
+        let position = self.mouse;
+        if pressed {
+            if self.palette.take().is_some() {
+                self.redraw();
+                return;
+            }
+            let tabs = self.workspace.tabs.len();
+            if let Some(area) = self.content_area()
+                && tabs > 1
+                && (position.y as f32) < area.y
+            {
+                let index = GridRenderer::tab_at(position.x as f32, area.w, tabs);
+                self.refocus(|w, _| w.select_tab(index));
+                return;
+            }
+            let Some(id) = self.pane_at(position) else { return };
+            self.refocus(|w, _| w.focus(id));
+            self.mouse_down = Some((button, id));
+        }
+        let Some((_, id)) = self.mouse_down else { return };
+        if !pressed {
+            self.mouse_down = None;
+        }
+        if let Some(cell) = self.cell_in(id, position) {
             self.mouse_cell = cell;
         }
-        if self.mouse_to_program() && !self.selector.dragging() {
-            self.mouse_down = pressed.then_some(button);
-            self.report_mouse(button, if pressed { MouseAction::Press } else { MouseAction::Release });
+        let dragging = self.panes.get(&id).is_some_and(|p| p.selector.dragging());
+        if self.mouse_to_program(id) && !dragging {
+            self.report_mouse(id, button, if pressed { MouseAction::Press } else { MouseAction::Release });
             return;
         }
         if button != Button::Left {
             return;
         }
+        let point = Point { row: self.mouse_cell.1, col: self.mouse_cell.0 };
+        let Some(pane) = self.panes.get_mut(&id) else { return };
         if pressed {
-            let point = Point { row: self.mouse_cell.1, col: self.mouse_cell.0 };
-            self.selector.press(&self.frame, point, Instant::now());
+            pane.selector.press(&pane.frame, point, Instant::now());
         } else {
-            self.selector.release(&self.frame);
+            pane.selector.release(&pane.frame);
         }
         self.redraw();
     }
 
+    /// La rueda actúa sobre el panel bajo el puntero.
     fn wheel(&mut self, delta: MouseScrollDelta) {
+        let Some(id) = self.pane_at(self.mouse) else { return };
         let Some(state) = &self.state else { return };
         let line = f64::from(state.gpu.renderer.cell_size().1);
         // Positivo en `winit`: el contenido baja, es decir, hacia el historial.
@@ -469,96 +781,191 @@ impl App {
         }
         self.scroll_rest -= lines as f64;
         let up = lines > 0;
-        if self.mouse_to_program() {
+        if let Some(cell) = self.cell_in(id, self.mouse) {
+            self.mouse_cell = cell;
+        }
+        if self.mouse_to_program(id) {
             for _ in 0..lines.unsigned_abs() {
-                self.report_mouse(if up { Button::WheelUp } else { Button::WheelDown }, MouseAction::Press);
+                self.report_mouse(id, if up { Button::WheelUp } else { Button::WheelDown }, MouseAction::Press);
             }
-        } else if self.status.modes.alt_screen {
-            if self.status.modes.alt_scroll {
+            return;
+        }
+        let Some(pane) = self.panes.get_mut(&id) else { return };
+        if pane.status.modes.alt_screen {
+            if pane.status.modes.alt_scroll {
                 let key = if up { Key::Up } else { Key::Down };
-                if let Some(bytes) = encode_key(key, Mods::default(), self.status.modes) {
-                    state.session.input(bytes.repeat(lines.unsigned_abs()));
+                if let Some(bytes) = encode_key(key, Mods::default(), pane.status.modes) {
+                    pane.session.input(bytes.repeat(lines.unsigned_abs()));
                 }
             }
         } else {
-            state.session.scroll(-lines);
-            self.selector.clear();
+            pane.session.scroll(-lines);
+            pane.selector.clear();
         }
     }
 
-    fn draw(&mut self, event_loop: &ActiveEventLoop) {
-        let Some(state) = &mut self.state else { return };
-        let previous_offset = self.status.scroll_offset;
-        self.status = state.session.snapshot(&mut self.frame);
-        if previous_offset != self.status.scroll_offset {
-            self.selector.clear();
+    fn session_changed(&mut self, event_loop: &ActiveEventLoop, id: PaneId) {
+        let Some(pane) = self.panes.get_mut(&id) else { return };
+        let previous_offset = pane.status.scroll_offset;
+        pane.status = pane.session.snapshot(&mut pane.frame);
+        if previous_offset != pane.status.scroll_offset {
+            pane.selector.clear();
         }
-        self.selector.validate(&self.frame);
-        if let Some(code) = self.status.exited {
-            // Una salida correcta cierra la ventana; si falla, se muestra.
-            if code == 0 {
-                event_loop.exit();
-                return;
+        pane.selector.validate(&pane.frame);
+        // Una salida correcta cierra el panel; si falla, se muestra.
+        if pane.status.exited == Some(0) {
+            self.remove_pane(event_loop, id);
+            return;
+        }
+        self.redraw();
+    }
+
+    fn tab_titles(&self) -> Vec<String> {
+        if self.workspace.tabs.len() < 2 {
+            return Vec::new();
+        }
+        self.workspace
+            .tabs
+            .iter()
+            .map(|tab| {
+                let status = self.panes.get(&tab.focused).map(|p| &p.status);
+                status
+                    .and_then(|s| {
+                        s.title.clone().filter(|t| !t.is_empty()).or_else(|| {
+                            s.cwd.as_ref()?.file_name().map(|n| n.to_string_lossy().into_owned())
+                        })
+                    })
+                    .unwrap_or_else(|| "shell".into())
+            })
+            .collect()
+    }
+
+    /// Aviso del panel: solo uno, por orden de importancia.
+    fn banner(&self, id: PaneId, focused: bool) -> Option<String> {
+        let close_key = if cfg!(target_os = "macos") { "⌘W" } else { "Ctrl+Mayús+W" };
+        if let Some(code) = self.panes.get(&id).and_then(|p| p.status.exited) {
+            return Some(format!("El programa terminó con el código {code}. {close_key} cierra el panel."));
+        }
+        if let Some((_, what)) = self.pending_close.filter(|(at, _)| at.elapsed() < CONFIRM) {
+            let here = what == Closing::Pane(id) || (what == Closing::Window && focused);
+            if here {
+                return Some("Hay un programa en marcha. Repite la orden para cerrar.".into());
             }
         }
-        state.window.set_title(self.status.title.as_deref().filter(|t| !t.is_empty()).unwrap_or("iNexoTTY"));
+        if !focused {
+            return None;
+        }
+        if let Some((_, _, text)) = self.pending_paste.as_ref().filter(|(at, pane, _)| at.elapsed() < CONFIRM && *pane == id) {
+            return Some(format!("Vas a pegar {} líneas. Repite ⌘V para confirmar.", text.lines().count()));
+        }
+        self.config_error
+            .as_ref()
+            .map(|e| format!("Configuración no aplicada: {}", e.split_whitespace().collect::<Vec<_>>().join(" ")))
+    }
+
+    fn draw(&mut self) -> bool {
+        let tabs = self.tab_titles();
+        let focused_id = self.workspace.focused();
+        let visible = self.workspace.tab().map(|t| t.panes()).unwrap_or_default();
+        let banners: Vec<Option<String>> = visible.iter().map(|&id| self.banner(id, Some(id) == focused_id)).collect();
+        let title = self
+            .focused_pane()
+            .and_then(|p| p.status.title.clone())
+            .filter(|t| !t.is_empty())
+            .unwrap_or_else(|| "iNexoTTY".into());
+        let matches = self.palette.as_ref().map(|p| p.matches()).unwrap_or_default();
+        let items: Vec<(&str, &str)> = matches.iter().map(|m| (m.1, m.2)).collect();
+        let Some(state) = &mut self.state else { return false };
+        state.window.set_title(&title);
         let gpu = &mut state.gpu;
         let texture = match gpu.surface.get_current_texture() {
             wgpu::CurrentSurfaceTexture::Success(t) | wgpu::CurrentSurfaceTexture::Suboptimal(t) => t,
             wgpu::CurrentSurfaceTexture::Outdated | wgpu::CurrentSurfaceTexture::Lost => {
                 gpu.surface.configure(&gpu.device, &gpu.config);
                 state.window.request_redraw();
-                return;
+                return false;
             }
             // Ventana tapada: las filas siguen marcadas y se dibujan al volver a verse.
-            _ => return,
+            _ => return false,
         };
-        let banner = if let Some(code) = self.status.exited {
-            Some(format!("El programa terminó con el código {code}. ⌘W cierra la ventana."))
-        } else if let Some((_, text)) = self.pending_paste.as_ref().filter(|(at, _)| at.elapsed() < PASTE_CONFIRM) {
-            Some(format!("Vas a pegar {} líneas. Repite ⌘V para confirmar.", text.lines().count()))
-        } else {
-            self.config_error.as_ref().map(|e| format!("Configuración no aplicada: {}", e.split_whitespace().collect::<Vec<_>>().join(" ")))
+        let selections: Vec<_> = visible
+            .iter()
+            .map(|id| {
+                let selection = self.panes.get(id).and_then(|p| p.selector.selection);
+                move |col, row| selection.is_some_and(|s| s.contains(Point { row, col }))
+            })
+            .collect();
+        let panes: Vec<tty_render::Pane<'_>> = visible
+            .iter()
+            .zip(&selections)
+            .zip(&banners)
+            .filter_map(|((id, selected), banner)| {
+                let pane = self.panes.get(id)?;
+                let has_focus = Some(*id) == focused_id;
+                Some(tty_render::Pane {
+                    id: *id,
+                    area: pane.area,
+                    frame: &pane.frame,
+                    selected: Some(selected),
+                    focused: self.focused && has_focus && self.palette.is_none(),
+                    preedit: if has_focus && self.palette.is_none() { &self.preedit } else { "" },
+                    banner: banner.as_deref(),
+                })
+            })
+            .collect();
+        let scene = Scene {
+            panes: &panes,
+            tabs: &tabs,
+            active_tab: self.workspace.active,
+            palette: self.palette.as_ref().map(|p| tty_render::Palette { query: &p.query, items: &items, selected: p.selected }),
         };
-        let selection = self.selector.selection;
-        let selected = |col, row| selection.is_some_and(|s| s.contains(Point { row, col }));
-        let overlay = Overlay { selected: Some(&selected), focused: self.focused, preedit: &self.preedit, banner: banner.as_deref() };
         let view = texture.texture.create_view(&Default::default());
         let size = (gpu.config.width, gpu.config.height);
-        if let Err(error) = gpu.renderer.draw(&gpu.device, &gpu.queue, &view, size, &self.frame, &overlay) {
+        if let Err(error) = gpu.renderer.draw(&gpu.device, &gpu.queue, &view, size, &scene) {
             eprintln!("error de dibujo: {error}");
         }
         state.window.pre_present_notify();
         gpu.queue.present(texture);
-        // Las filas ya se dibujaron.
-        for row in &mut self.frame.rows {
-            row.dirty = false;
-        }
-        let (cw, ch) = gpu.renderer.cell_size();
-        let margin = f64::from(gpu.renderer.margin());
-        state.window.set_ime_cursor_area(
-            PhysicalPosition::new(margin + f64::from(self.frame.cursor.col) * f64::from(cw), margin + f64::from(self.frame.cursor.row) * f64::from(ch)),
-            PhysicalSize::new(cw, ch),
-        );
-        if self.bench {
-            let elapsed = self.started.elapsed().as_secs_f64() * 1000.0;
-            if !std::mem::replace(&mut self.first_frame_reported, true) {
-                println!("primer_fotograma_ms={elapsed:.1}");
-            }
-            // La medición termina al dibujar texto de la shell (su prompt).
-            if self.frame.rows.iter().any(|r| !r.text().is_empty()) {
-                println!("prompt_ms={elapsed:.1}");
-                event_loop.exit();
+        drop(panes);
+        // Las filas visibles ya se dibujaron.
+        for id in &visible {
+            if let Some(pane) = self.panes.get_mut(id) {
+                pane.frame.rows.iter_mut().for_each(|r| r.dirty = false);
             }
         }
+        if let Some(pane) = focused_id.and_then(|id| self.panes.get(&id)) {
+            let (cw, ch) = gpu.renderer.cell_size();
+            let margin = gpu.renderer.margin();
+            state.window.set_ime_cursor_area(
+                PhysicalPosition::new(
+                    f64::from(pane.area.x + margin + f32::from(pane.frame.cursor.col) * cw),
+                    f64::from(pane.area.y + margin + f32::from(pane.frame.cursor.row) * ch),
+                ),
+                PhysicalSize::new(cw, ch),
+            );
+        }
+        true
+    }
+
+    /// Imprime los tiempos de arranque y devuelve `true` cuando ya hay texto.
+    fn report_startup(&mut self) -> bool {
+        let elapsed = self.started.elapsed().as_secs_f64() * 1000.0;
+        if !std::mem::replace(&mut self.first_frame_reported, true) {
+            println!("primer_fotograma_ms={elapsed:.1}");
+        }
+        let ready = self.focused_pane().is_some_and(|p| p.frame.rows.iter().any(|r| !r.text().is_empty()));
+        if ready {
+            println!("prompt_ms={elapsed:.1}");
+        }
+        ready
     }
 }
 
-fn grid_size(physical: PhysicalSize<u32>, renderer: &GridRenderer) -> Size {
+fn grid_size(area: Rect, renderer: &GridRenderer) -> Size {
     let (cw, ch) = renderer.cell_size();
     let margin = renderer.margin() * 2.0;
-    let fit = |pixels: u32, cell: f32| (((pixels as f32 - margin) / cell).floor().max(1.0) as u32).min(1000) as u16;
-    Size { cols: fit(physical.width, cw).max(2), rows: fit(physical.height, ch) }
+    let fit = |pixels: f32, cell: f32| ((pixels - margin) / cell).floor().clamp(1.0, 1000.0) as u16;
+    Size { cols: fit(area.w, cw).max(2), rows: fit(area.h, ch) }
 }
 
 impl ApplicationHandler<Event> for App {
@@ -568,8 +975,15 @@ impl ApplicationHandler<Event> for App {
         }
         #[cfg(target_os = "macos")]
         crate::menu::install();
-        match self.init(event_loop) {
-            Ok(state) => self.state = Some(state),
+        let started = self.init(event_loop).and_then(|state| {
+            self.state = Some(state);
+            let id = self.workspace.new_tab();
+            self.spawn_pane(id, None)?;
+            self.relayout();
+            Ok(())
+        });
+        match started {
+            Ok(()) => {}
             Err(error) => {
                 self.error = Some(format!("no se pudo iniciar iNexoTTY: {error}"));
                 event_loop.exit();
@@ -577,30 +991,43 @@ impl ApplicationHandler<Event> for App {
         }
     }
 
-    fn user_event(&mut self, _: &ActiveEventLoop, event: Event) {
+    fn user_event(&mut self, event_loop: &ActiveEventLoop, event: Event) {
         match event {
-            Event::Session => self.redraw(),
+            Event::Session(id) => self.session_changed(event_loop, id),
             Event::Config => self.reload_config(),
         }
     }
 
     fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
-        // Único temporizador: retirar el aviso de pegado.
-        match &self.pending_paste {
-            Some((at, _)) if at.elapsed() < PASTE_CONFIRM => event_loop.set_control_flow(ControlFlow::WaitUntil(*at + PASTE_CONFIRM)),
-            Some(_) => {
-                self.pending_paste = None;
-                event_loop.set_control_flow(ControlFlow::Wait);
-                self.redraw();
-            }
-            None => event_loop.set_control_flow(ControlFlow::Wait),
+        // Único temporizador: retirar los avisos de confirmación.
+        let expired = |at: Instant| at.elapsed() >= CONFIRM;
+        let mut changed = false;
+        if self.pending_paste.as_ref().is_some_and(|p| expired(p.0)) {
+            self.pending_paste = None;
+            changed = true;
+        }
+        if self.pending_close.is_some_and(|p| expired(p.0)) {
+            self.pending_close = None;
+            changed = true;
+        }
+        let next = [self.pending_paste.as_ref().map(|p| p.0), self.pending_close.map(|p| p.0)]
+            .into_iter()
+            .flatten()
+            .min();
+        event_loop.set_control_flow(next.map_or(ControlFlow::Wait, |at| ControlFlow::WaitUntil(at + CONFIRM)));
+        if changed {
+            self.redraw();
         }
     }
 
     fn window_event(&mut self, event_loop: &ActiveEventLoop, _: WindowId, event: WindowEvent) {
         match event {
-            WindowEvent::CloseRequested => event_loop.exit(),
-            WindowEvent::RedrawRequested => self.draw(event_loop),
+            WindowEvent::CloseRequested => self.close_window(event_loop),
+            WindowEvent::RedrawRequested => {
+                if self.draw() && self.bench && self.report_startup() {
+                    event_loop.exit();
+                }
+            }
             WindowEvent::Resized(size) => {
                 if let Some(state) = &mut self.state
                     && size.width > 0
@@ -609,18 +1036,14 @@ impl ApplicationHandler<Event> for App {
                     state.gpu.config.width = size.width;
                     state.gpu.config.height = size.height;
                     state.gpu.surface.configure(&state.gpu.device, &state.gpu.config);
-                    self.relayout(false);
+                    self.relayout();
                 }
             }
-            WindowEvent::ScaleFactorChanged { .. } => self.relayout(true),
+            WindowEvent::ScaleFactorChanged { .. } => self.reconfigure(),
             WindowEvent::Occluded(false) => self.redraw(),
             WindowEvent::Focused(focused) => {
                 self.focused = focused;
-                if self.status.modes.focus_events
-                    && let Some(state) = &self.state
-                {
-                    state.session.input(if focused { b"\x1b[I".to_vec() } else { b"\x1b[O".to_vec() });
-                }
+                self.report_focus(self.workspace.focused(), focused);
                 self.redraw();
             }
             WindowEvent::ModifiersChanged(modifiers) => self.modifiers = modifiers.state(),
@@ -631,7 +1054,10 @@ impl ApplicationHandler<Event> for App {
             }
             WindowEvent::Ime(Ime::Commit(text)) => {
                 self.preedit.clear();
-                self.send(text.into_bytes());
+                match &mut self.palette {
+                    Some(palette) => palette.edit(|q| q.push_str(&text)),
+                    None => self.send(text.into_bytes()),
+                }
                 self.redraw();
             }
             WindowEvent::Ime(Ime::Disabled) => self.preedit.clear(),

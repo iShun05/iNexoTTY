@@ -1,4 +1,4 @@
-//! iNexoTTY: una ventana, una sesión.
+//! iNexoTTY: una ventana con pestañas y paneles.
 
 mod keys;
 #[cfg(target_os = "macos")]

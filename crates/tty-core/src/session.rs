@@ -2,6 +2,7 @@
 
 use std::{
     io::{self, Write},
+    path::PathBuf,
     sync::{Arc, Mutex, MutexGuard, mpsc},
     thread,
     time::{Duration, Instant},
@@ -21,6 +22,8 @@ pub struct Status {
     pub title: Option<String>,
     pub modes: Modes,
     pub scroll_offset: usize,
+    /// Directorio anunciado por la shell (OSC 7).
+    pub cwd: Option<PathBuf>,
     /// Código de salida cuando el programa terminó.
     pub exited: Option<u32>,
 }
@@ -29,6 +32,7 @@ enum Request {
     Resize(Size),
     Scroll(isize),
     ScrollToBottom,
+    Busy(mpsc::Sender<bool>),
 }
 
 #[derive(Default)]
@@ -91,6 +95,19 @@ impl Session {
         Ok(Self { shared, requests, input })
     }
 
+    /// Estado publicado, sin copiar la pantalla.
+    pub fn status(&self) -> Status {
+        lock(&self.shared).status.clone()
+    }
+
+    /// Pregunta en el momento si hay un programa en primer plano además de la shell:
+    /// un programa silencioso no genera pantallas que lo anuncien.
+    pub fn busy(&self) -> bool {
+        let (sender, receiver) = mpsc::channel();
+        self.requests.send(Request::Busy(sender)).is_ok()
+            && receiver.recv_timeout(Duration::from_millis(200)).unwrap_or(false)
+    }
+
     pub fn input(&self, bytes: Vec<u8>) {
         // Si el programa ya terminó no hay a quién escribir.
         let _ = self.input.send(bytes);
@@ -127,6 +144,31 @@ impl Session {
     }
 }
 
+/// Ruta de un OSC 7 (`file://equipo/ruta` con %XX). Solo rutas absolutas.
+fn local_path(value: &str) -> Option<PathBuf> {
+    let path = match value.strip_prefix("file://") {
+        Some(rest) => &rest[rest.find('/')?..],
+        None => value,
+    };
+    let mut bytes = Vec::with_capacity(path.len());
+    let mut rest = path.as_bytes();
+    while let Some((&first, tail)) = rest.split_first() {
+        let hex = tail.get(..2).filter(|h| first == b'%' && h.iter().all(u8::is_ascii_hexdigit));
+        match hex.and_then(|h| std::str::from_utf8(h).ok()).and_then(|h| u8::from_str_radix(h, 16).ok()) {
+            Some(byte) => {
+                bytes.push(byte);
+                rest = &tail[2..];
+            }
+            None => {
+                bytes.push(first);
+                rest = tail;
+            }
+        }
+    }
+    let path = PathBuf::from(String::from_utf8(bytes).ok()?);
+    path.is_absolute().then_some(path)
+}
+
 struct Worker<W> {
     pty: Pty,
     output: Receiver<Vec<u8>>,
@@ -144,6 +186,7 @@ impl<W: Fn()> Worker<W> {
             title: engine.title().map(|t| t.chars().filter(|c| !c.is_control()).take(MAX_TITLE).collect()),
             modes: engine.modes(),
             scroll_offset: engine.scroll_offset(),
+            cwd: engine.working_dir().and_then(|d| local_path(&d)),
             exited,
         };
         let mut shared = lock(&self.shared);
@@ -175,6 +218,9 @@ impl<W: Fn()> Worker<W> {
             }
             Request::Scroll(delta) => engine.scroll(delta),
             Request::ScrollToBottom => engine.scroll_to_bottom(),
+            Request::Busy(reply) => {
+                let _ = reply.send(self.pty.busy());
+            }
         }
     }
 
@@ -232,5 +278,22 @@ impl<W: Fn()> Worker<W> {
             }
         };
         self.publish(&mut engine, Some(code));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[cfg(unix)]
+    #[test]
+    fn rutas_osc7() {
+        let ok = |v: &str| local_path(v).unwrap().display().to_string();
+        assert_eq!(ok("file://mac.local/Users/a/Mis%20cosas/%C3%B1"), "/Users/a/Mis cosas/ñ");
+        assert_eq!(ok("file:///tmp"), "/tmp");
+        assert_eq!(ok("/a/100%"), "/a/100%");
+        assert_eq!(local_path("file://soloequipo"), None);
+        assert_eq!(local_path("relativa"), None);
+        assert_eq!(local_path("%ff/x"), None);
     }
 }

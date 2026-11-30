@@ -1,7 +1,8 @@
 //! Dibuja sin ventana y comprueba píxeles. Con `INEXOTTY_PNG=ruta` guarda la imagen.
 
 use tty_config::{Config, Rgb};
-use tty_render::{Fonts, GridRenderer, Overlay};
+use tty_core::layout::Rect;
+use tty_render::{Fonts, GridRenderer, Palette, Pane, Scene};
 use tty_vt::{Frame, Size, VtEngine};
 use tty_vt_ghostty::GhosttyEngine;
 
@@ -38,10 +39,49 @@ fn fondos_cursor_seleccion_y_texto() {
     let mut frame = Frame::default();
     engine.update(&mut frame);
     let selected = |_col: u16, row: u16| row == 3;
-    let overlay = Overlay { selected: Some(&selected), focused: true, preedit: "", banner: Some("Aviso de prueba") };
+    let full = Rect { x: 0.0, y: 0.0, w: W as f32, h: H as f32 };
+    let pane = Pane { id: 1, area: full, frame: &frame, selected: Some(&selected), focused: true, preedit: "", banner: Some("Aviso de prueba") };
+    let scene = Scene { panes: std::slice::from_ref(&pane), tabs: &[], active_tab: 0, palette: None };
     let view = texture.create_view(&Default::default());
-    renderer.draw(&device, &queue, &view, (W, H), &frame, &overlay).unwrap();
+    renderer.draw(&device, &queue, &view, (W, H), &scene).unwrap();
 
+    // Segunda imagen: pestañas, dos paneles y paleta.
+    if let Some(path) = std::env::var_os("INEXOTTY_PNG_TABS") {
+        let bar = renderer.tab_bar_height();
+        let half = Rect { x: 0.0, y: bar, w: 511.0, h: H as f32 - bar };
+        let right = Rect { x: 513.0, ..half };
+        let panes = [
+            Pane { id: 1, area: half, frame: &frame, selected: None, focused: false, preedit: "", banner: None },
+            Pane { id: 2, area: right, frame: &frame, selected: None, focused: true, preedit: "", banner: None },
+        ];
+        let items = [("Nueva pestaña", "⌘T"), ("Dividir a la derecha", "⌘D")];
+        let tabs = ["zsh".to_owned(), "un título muy largo que debe recortarse en su pestaña".to_owned()];
+        let scene = Scene { panes: &panes, tabs: &tabs, active_tab: 0, palette: Some(Palette { query: "di", items: &items, selected: 1 }) };
+        renderer.draw(&device, &queue, &view, (W, H), &scene).unwrap();
+        save(&device, &queue, &texture, extent, path);
+        renderer.draw(&device, &queue, &view, (W, H), &Scene { panes: std::slice::from_ref(&pane), tabs: &[], active_tab: 0, palette: None }).unwrap();
+    }
+
+    if let Some(path) = std::env::var_os("INEXOTTY_PNG") {
+        save(&device, &queue, &texture, extent, path);
+    }
+    let data = pixels(&device, &queue, &texture, extent);
+    let (cw, ch) = renderer.cell_size();
+    let margin = renderer.margin();
+    let pixel = |col: f32, row: f32| {
+        let (x, y) = ((margin + col * cw) as usize, (margin + row * ch) as usize);
+        let i = (y * W as usize + x) * 4;
+        Rgb(data[i], data[i + 1], data[i + 2])
+    };
+    assert_eq!(pixel(40.5, 6.5), Rgb(0, 0, 0), "fondo del tema");
+    assert_eq!(pixel(2.5, 1.5), Rgb(200, 0, 0), "fondo de celda");
+    assert_ne!(pixel(30.5, 3.5), Rgb(0, 0, 0), "selección");
+    assert_ne!(pixel(2.5, 4.5), Rgb(0, 0, 0), "cursor");
+    let lit = data.chunks(4).take((W * 60) as usize).filter(|p| p[1] > 100).count();
+    assert!(lit > 100, "no se ve texto: {lit} píxeles");
+}
+
+fn pixels(device: &wgpu::Device, queue: &wgpu::Queue, texture: &wgpu::Texture, extent: wgpu::Extent3d) -> Vec<u8> {
     let buffer = device.create_buffer(&wgpu::BufferDescriptor {
         label: None,
         size: u64::from(W * H * 4),
@@ -60,24 +100,13 @@ fn fondos_cursor_seleccion_y_texto() {
     queue.submit(Some(encoder.finish()));
     buffer.map_async(wgpu::MapMode::Read, .., |r| r.expect("no se pudo leer la GPU"));
     device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
-    let data = buffer.get_mapped_range(..).unwrap();
-    if let Some(path) = std::env::var_os("INEXOTTY_PNG") {
-        let mut png = png::Encoder::new(std::fs::File::create(path).unwrap(), W, H);
-        png.set_color(png::ColorType::Rgba);
-        png.set_depth(png::BitDepth::Eight);
-        png.write_header().unwrap().write_image_data(&data).unwrap();
-    }
-    let (cw, ch) = renderer.cell_size();
-    let margin = renderer.margin();
-    let pixel = |col: f32, row: f32| {
-        let (x, y) = ((margin + col * cw) as usize, (margin + row * ch) as usize);
-        let i = (y * W as usize + x) * 4;
-        Rgb(data[i], data[i + 1], data[i + 2])
-    };
-    assert_eq!(pixel(40.5, 6.5), Rgb(0, 0, 0), "fondo del tema");
-    assert_eq!(pixel(2.5, 1.5), Rgb(200, 0, 0), "fondo de celda");
-    assert_ne!(pixel(30.5, 3.5), Rgb(0, 0, 0), "selección");
-    assert_ne!(pixel(2.5, 4.5), Rgb(0, 0, 0), "cursor");
-    let lit = data.chunks(4).take((W * 60) as usize).filter(|p| p[1] > 100).count();
-    assert!(lit > 100, "no se ve texto: {lit} píxeles");
+    buffer.get_mapped_range(..).unwrap().to_vec()
+}
+
+fn save(device: &wgpu::Device, queue: &wgpu::Queue, texture: &wgpu::Texture, extent: wgpu::Extent3d, path: std::ffi::OsString) {
+    let data = pixels(device, queue, texture, extent);
+    let mut png = png::Encoder::new(std::fs::File::create(path).unwrap(), W, H);
+    png.set_color(png::ColorType::Rgba);
+    png.set_depth(png::BitDepth::Eight);
+    png.write_header().unwrap().write_image_data(&data).unwrap();
 }

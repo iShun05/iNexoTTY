@@ -1,5 +1,27 @@
 # Historial de iNexoTTY
 
+## v0.3 — 2026-11-30
+
+**Añadido** (macOS)
+
+- **Pestañas y divisiones**, con foco por teclado o clic.
+- **Paleta de órdenes** (⇧⌘P) que busca sin tildes.
+- Los paneles nuevos heredan el directorio anunciado por la shell.
+- **Confirmación** al cerrar un panel o la ventana con un programa en marcha.
+
+**Cambiado**
+
+- ⌘W cierra el panel (antes, la ventana). ⌘Q cierra la ventana y también pide confirmación.
+
+**Límites conocidos**
+
+- No se pueden redimensionar divisiones arrastrando ni reordenar pestañas.
+- Faltan búsqueda, temas incluidos, salto entre órdenes, Linux y Windows.
+
+**Archivos y pruebas**
+
+- `crates/tty-core/src/{layout,palette}.rs`, `tty-render`, `tty-app`. 41 pruebas en macOS; pestañas, divisiones, paleta y confirmación vistas en pantalla.
+
 ## v0.2 — 2026-11-30
 
 **Mejorado** (macOS)

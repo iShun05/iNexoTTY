@@ -179,3 +179,60 @@ fn una_avalancha_publica_a_ritmo_de_pantalla() {
     assert!(seen <= allowed, "{seen} publicaciones, máximo {allowed}");
     assert!(frame.rows.iter().any(|r| r.text() == "fin"), "falta la última línea");
 }
+
+#[test]
+fn directorio_y_programa_en_primer_plano() {
+    let mut t = Terminal::run("printf '\\033]7;file://h/usr/share\\007'; echo listo; read x; sleep 30");
+    t.see("listo");
+    assert_eq!(t.status.cwd.as_deref(), Some(std::path::Path::new("/usr/share")));
+    assert!(!t.session.busy(), "la shell sola no cuenta como ocupada");
+}
+
+#[test]
+fn ocupada_con_un_programa_en_primer_plano() {
+    // Una shell interactiva pone cada orden en su propio grupo de primer plano.
+    let command = Command::new("/bin/sh", &["-i"]);
+    let session = Session::spawn(command, SIZE, |size| GhosttyEngine::new(size, 100).map_err(|e| e.to_string()), || {}).unwrap();
+    let t = Terminal { session, frame: Frame::default(), status: Status::default() };
+    std::thread::sleep(Duration::from_millis(300));
+    assert!(!t.session.busy());
+    // `sleep` no escribe nada: solo se sabe preguntando.
+    t.type_text("sleep 20\n");
+    let start = Instant::now();
+    while !t.session.busy() {
+        assert!(start.elapsed() < Duration::from_secs(5), "no figura como ocupada");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+#[test]
+fn cerrar_la_sesion_termina_el_programa_en_marcha() {
+    let command = Command::new("/bin/sh", &["-i"]);
+    let session = Session::spawn(command, SIZE, |size| GhosttyEngine::new(size, 100).map_err(|e| e.to_string()), || {}).unwrap();
+    let mut t = Terminal { session, frame: Frame::default(), status: Status::default() };
+    let pid_file = std::env::temp_dir().join(format!("inexotty-pid-{}", std::process::id()));
+    let _ = std::fs::remove_file(&pid_file);
+    std::thread::sleep(Duration::from_millis(300));
+    // Un programa silencioso en primer plano debe terminar al cerrar la sesión.
+    t.type_text(&format!("/bin/sh -c 'echo $$ > {}; exec sleep 30'\n", pid_file.display()));
+    t.wait("pid", |_| std::fs::read_to_string(&pid_file).is_ok_and(|s| s.ends_with('\n')));
+    let pid = std::fs::read_to_string(&pid_file).unwrap().trim().to_owned();
+    let alive = || std::process::Command::new("/bin/kill").args(["-0", &pid]).stderr(std::process::Stdio::null()).status().unwrap().success();
+    assert!(alive());
+    drop(t);
+    let start = Instant::now();
+    while alive() {
+        assert!(start.elapsed() < Duration::from_secs(5), "el programa {pid} sigue vivo");
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    std::fs::remove_file(pid_file).unwrap();
+}
+
+#[test]
+fn encoger_el_panel_conserva_lo_escrito() {
+    let mut t = Terminal::run("echo marca; printf 'linea1\\nlinea2\\n$ '; read x");
+    t.see("linea2");
+    t.session.resize(Size { cols: 80, rows: 10 });
+    t.wait("tamaño", |t| t.frame.rows.len() == 10);
+    assert!(t.screen().contains("marca\nlinea1\nlinea2"), "{}", t.screen());
+}

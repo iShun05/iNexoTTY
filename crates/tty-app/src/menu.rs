@@ -15,7 +15,8 @@ pub fn install() {
         Some(("Acerca de iNexoTTY", sel!(orderFrontStandardAboutPanel:), "")),
         None,
         Some(("Ocultar iNexoTTY", sel!(hide:), "h")),
-        Some(("Salir de iNexoTTY", sel!(terminate:), "q")),
+        // Cierra la ventana en vez de terminar de golpe: así se confirma si hay programas.
+        Some(("Salir de iNexoTTY", sel!(performClose:), "q")),
     ];
     for entry in entries {
         match entry {

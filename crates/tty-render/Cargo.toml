@@ -7,6 +7,7 @@ publish.workspace = true
 [dependencies]
 glyphon = "=0.12.0"
 tty-config = { path = "../tty-config" }
+tty-core = { path = "../tty-core" }
 tty-vt = { path = "../tty-vt" }
 wgpu = "=30.0.2"
 
