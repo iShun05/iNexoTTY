@@ -155,6 +155,8 @@ pub struct Config {
     pub animations: bool,
     /// Programa en lugar de tu shell; vacío usa la shell de acceso.
     pub shell: Vec<String>,
+    /// Al abrir, recuperar pestañas, divisiones y carpetas de la última vez.
+    pub restore_session: bool,
 }
 
 impl Default for Config {
@@ -167,6 +169,7 @@ impl Default for Config {
             confirm_multiline_paste: true,
             animations: true,
             shell: Vec::new(),
+            restore_session: true,
         }
     }
 }
@@ -179,6 +182,7 @@ pub const TEMPLATE: &str = r##"# Configuración de iNexoTTY. Se aplica al guarda
 # option_as_alt = false
 # confirm_multiline_paste = true
 # animations = true
+# restore_session = true              # recupera pestañas y carpetas al abrir
 # shell = ["/bin/zsh", "-l"]          # solo en ventanas nuevas
 
 [font]

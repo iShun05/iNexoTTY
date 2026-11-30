@@ -1,5 +1,9 @@
 //! Pestañas y divisiones. Solo geometría y orden: no sabe de sesiones ni de ventana.
 
+use std::path::PathBuf;
+
+use crate::restore::{Saved, SavedNode, SavedTab};
+
 pub type PaneId = u64;
 
 /// Rectángulo en píxeles.
@@ -36,14 +40,32 @@ pub enum Direction {
 #[derive(Clone, Debug, PartialEq)]
 enum Node {
     Leaf(PaneId),
-    Split(Axis, Box<Node>, Box<Node>),
+    /// Eje, hijos y reparto elegido a mano (parte del primero); sin él, por igual.
+    Split(Axis, Box<Node>, Box<Node>, Option<f32>),
 }
+
+/// Línea que separa dos zonas y se puede arrastrar.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Divider {
+    /// Camino desde la raíz: `false` primer hijo, `true` segundo.
+    pub path: Vec<bool>,
+    pub axis: Axis,
+    /// Hueco entre las dos zonas.
+    pub line: Rect,
+    /// Zona que reparte.
+    pub area: Rect,
+}
+
+/// Ninguna zona se reduce más de esta parte al arrastrar.
+const MIN_SHARE: f32 = 0.08;
+/// Paneles como máximo al restaurar una sesión.
+const MAX_RESTORED: usize = 48;
 
 impl Node {
     fn ids(&self, out: &mut Vec<PaneId>) {
         match self {
             Self::Leaf(id) => out.push(*id),
-            Self::Split(_, a, b) => {
+            Self::Split(_, a, b, _) => {
                 a.ids(out);
                 b.ids(out);
             }
@@ -53,7 +75,7 @@ impl Node {
     /// Cuántas columnas o filas de paneles ocupa en un eje; reparte el espacio por igual.
     fn weight(&self, axis: Axis) -> f32 {
         match self {
-            Self::Split(own, a, b) if *own == axis => a.weight(axis) + b.weight(axis),
+            Self::Split(own, a, b, _) if *own == axis => a.weight(axis) + b.weight(axis),
             _ => 1.0,
         }
     }
@@ -61,11 +83,11 @@ impl Node {
     fn split(&mut self, target: PaneId, axis: Axis, new: PaneId) -> bool {
         match self {
             Self::Leaf(id) if *id == target => {
-                *self = Self::Split(axis, Box::new(Self::Leaf(target)), Box::new(Self::Leaf(new)));
+                *self = Self::Split(axis, Box::new(Self::Leaf(target)), Box::new(Self::Leaf(new)), None);
                 true
             }
             Self::Leaf(_) => false,
-            Self::Split(_, a, b) => a.split(target, axis, new) || b.split(target, axis, new),
+            Self::Split(_, a, b, _) => a.split(target, axis, new) || b.split(target, axis, new),
         }
     }
 
@@ -73,31 +95,74 @@ impl Node {
     fn without(self, target: PaneId) -> Option<Self> {
         match self {
             Self::Leaf(id) => (id != target).then_some(Self::Leaf(id)),
-            Self::Split(axis, a, b) => match (a.without(target), b.without(target)) {
-                (Some(a), Some(b)) => Some(Self::Split(axis, Box::new(a), Box::new(b))),
+            Self::Split(axis, a, b, ratio) => match (a.without(target), b.without(target)) {
+                (Some(a), Some(b)) => Some(Self::Split(axis, Box::new(a), Box::new(b), ratio)),
                 (only, None) | (None, only) => only,
             },
+        }
+    }
+
+    /// Zonas de los dos hijos de una división.
+    fn shares(axis: Axis, a: &Node, b: &Node, ratio: Option<f32>, area: Rect, gap: f32) -> (Rect, Rect) {
+        let share = ratio.unwrap_or_else(|| a.weight(axis) / (a.weight(axis) + b.weight(axis)));
+        match axis {
+            Axis::Columns => {
+                let w = ((area.w - gap) * share).round().max(0.0);
+                (Rect { w, ..area }, Rect { x: area.x + w + gap, w: (area.w - w - gap).max(0.0), ..area })
+            }
+            Axis::Rows => {
+                let h = ((area.h - gap) * share).round().max(0.0);
+                (Rect { h, ..area }, Rect { y: area.y + h + gap, h: (area.h - h - gap).max(0.0), ..area })
+            }
         }
     }
 
     fn place(&self, area: Rect, gap: f32, out: &mut Vec<(PaneId, Rect)>) {
         match self {
             Self::Leaf(id) => out.push((*id, area)),
-            Self::Split(axis, a, b) => {
-                let share = a.weight(*axis) / (a.weight(*axis) + b.weight(*axis));
-                let (first, second) = match axis {
-                    Axis::Columns => {
-                        let w = ((area.w - gap) * share).round().max(0.0);
-                        (Rect { w, ..area }, Rect { x: area.x + w + gap, w: (area.w - w - gap).max(0.0), ..area })
-                    }
-                    Axis::Rows => {
-                        let h = ((area.h - gap) * share).round().max(0.0);
-                        (Rect { h, ..area }, Rect { y: area.y + h + gap, h: (area.h - h - gap).max(0.0), ..area })
-                    }
-                };
+            Self::Split(axis, a, b, ratio) => {
+                let (first, second) = Self::shares(*axis, a, b, *ratio, area, gap);
                 a.place(first, gap, out);
                 b.place(second, gap, out);
             }
+        }
+    }
+
+    fn dividers(&self, area: Rect, gap: f32, path: &mut Vec<bool>, out: &mut Vec<Divider>) {
+        let Self::Split(axis, a, b, ratio) = self else { return };
+        let (first, second) = Self::shares(*axis, a, b, *ratio, area, gap);
+        let line = match axis {
+            Axis::Columns => Rect { x: first.x + first.w, w: gap, ..area },
+            Axis::Rows => Rect { y: first.y + first.h, h: gap, ..area },
+        };
+        out.push(Divider { path: path.clone(), axis: *axis, line, area });
+        for (side, node, rect) in [(false, a, first), (true, b, second)] {
+            path.push(side);
+            node.dividers(rect, gap, path, out);
+            path.pop();
+        }
+    }
+
+    fn at_mut(&mut self, path: &[bool]) -> Option<&mut Node> {
+        match (path.split_first(), self) {
+            (None, node) => Some(node),
+            (Some((&side, rest)), Self::Split(_, a, b, _)) => if side { b } else { a }.at_mut(rest),
+            (Some(_), Self::Leaf(_)) => None,
+        }
+    }
+
+    fn save(&self, cwd: &impl Fn(PaneId) -> Option<PathBuf>) -> SavedNode {
+        match self {
+            Self::Leaf(id) => SavedNode {
+                cwd: cwd(*id).and_then(|p| p.to_str().map(str::to_owned)),
+                ..SavedNode::default()
+            },
+            Self::Split(axis, a, b, ratio) => SavedNode {
+                axis: Some(if *axis == Axis::Columns { "columns" } else { "rows" }.into()),
+                ratio: *ratio,
+                children: vec![a.save(cwd), b.save(cwd)],
+                cwd: None,
+            },
         }
     }
 }
@@ -106,6 +171,8 @@ impl Node {
 pub struct Tab {
     root: Node,
     pub focused: PaneId,
+    /// Nombre puesto a mano; sin él se usa el título del panel.
+    pub name: Option<String>,
 }
 
 impl Tab {
@@ -119,6 +186,30 @@ impl Tab {
         let mut out = Vec::new();
         self.root.place(area, gap, &mut out);
         out
+    }
+
+    pub fn dividers(&self, area: Rect, gap: f32) -> Vec<Divider> {
+        let mut out = Vec::new();
+        self.root.dividers(area, gap, &mut Vec::new(), &mut out);
+        out
+    }
+
+    /// Mueve un separador a la posición del puntero; sin posición vuelve a repartir por igual.
+    pub fn set_divider(&mut self, divider: &Divider, position: Option<(f32, f32)>) -> bool {
+        let share = position.map(|(x, y)| {
+            let share = match divider.axis {
+                Axis::Columns => (x - divider.area.x) / divider.area.w.max(1.0),
+                Axis::Rows => (y - divider.area.y) / divider.area.h.max(1.0),
+            };
+            share.clamp(MIN_SHARE, 1.0 - MIN_SHARE)
+        });
+        match self.root.at_mut(&divider.path) {
+            Some(Node::Split(axis, _, _, ratio)) if *axis == divider.axis && *ratio != share => {
+                *ratio = share;
+                true
+            }
+            _ => false,
+        }
     }
 
     /// Panel contiguo en una dirección: el más cercano que se solape en el otro eje.
@@ -177,7 +268,7 @@ impl Workspace {
     pub fn new_tab(&mut self) -> PaneId {
         let id = self.next_id();
         let at = if self.tabs.is_empty() { 0 } else { self.active + 1 };
-        self.tabs.insert(at, Tab { root: Node::Leaf(id), focused: id });
+        self.tabs.insert(at, Tab { root: Node::Leaf(id), focused: id, name: None });
         self.active = at;
         id
     }
@@ -229,6 +320,72 @@ impl Workspace {
         if index < self.tabs.len() {
             self.active = index;
         }
+    }
+
+    /// Cambia una pestaña de sitio; la activa sigue siendo la misma.
+    pub fn move_tab(&mut self, from: usize, to: usize) -> bool {
+        if from == to || from >= self.tabs.len() || to >= self.tabs.len() {
+            return false;
+        }
+        let tab = self.tabs.remove(from);
+        self.tabs.insert(to, tab);
+        self.active = match self.active {
+            a if a == from => to,
+            a if from < a && a <= to => a - 1,
+            a if to <= a && a < from => a + 1,
+            a => a,
+        };
+        true
+    }
+
+    /// Estado que se puede guardar: pestañas, divisiones, nombres y carpetas.
+    pub fn save(&self, sidebar: bool, cwd: impl Fn(PaneId) -> Option<PathBuf>) -> Saved {
+        let tabs = self
+            .tabs
+            .iter()
+            .map(|tab| SavedTab {
+                name: tab.name.clone(),
+                focused: tab.panes().iter().position(|&p| p == tab.focused).unwrap_or(0),
+                tree: tab.root.save(&cwd),
+            })
+            .collect();
+        Saved { version: Saved::VERSION, active: self.active, sidebar, tabs }
+    }
+
+    /// Reconstruye un estado guardado y devuelve la carpeta de cada panel por abrir.
+    pub fn restore(saved: &Saved) -> (Self, Vec<(PaneId, Option<PathBuf>)>) {
+        fn build(node: &SavedNode, w: &mut Workspace, panes: &mut Vec<(PaneId, Option<PathBuf>)>, depth: usize) -> Option<Node> {
+            if depth > 12 || panes.len() >= MAX_RESTORED {
+                return None;
+            }
+            let axis = match node.axis.as_deref() {
+                Some("columns") => Axis::Columns,
+                Some("rows") => Axis::Rows,
+                Some(_) => return None,
+                None => {
+                    let id = w.next_id();
+                    panes.push((id, node.cwd.as_ref().map(PathBuf::from)));
+                    return Some(Node::Leaf(id));
+                }
+            };
+            let [a, b] = node.children.as_slice() else { return None };
+            let ratio = node.ratio.filter(|r| r.is_finite()).map(|r| r.clamp(MIN_SHARE, 1.0 - MIN_SHARE));
+            match (build(a, w, panes, depth + 1), build(b, w, panes, depth + 1)) {
+                (Some(a), Some(b)) => Some(Node::Split(axis, Box::new(a), Box::new(b), ratio)),
+                (only, None) | (None, only) => only,
+            }
+        }
+        let (mut workspace, mut panes) = (Self::default(), Vec::new());
+        for tab in &saved.tabs {
+            let Some(root) = build(&tab.tree, &mut workspace, &mut panes, 0) else { continue };
+            let mut ids = Vec::new();
+            root.ids(&mut ids);
+            let focused = ids.get(tab.focused).copied().unwrap_or(ids[0]);
+            let name = tab.name.as_ref().map(|n| n.chars().filter(|c| !c.is_control()).take(64).collect());
+            workspace.tabs.push(Tab { root, focused, name });
+        }
+        workspace.active = saved.active.min(workspace.tabs.len().saturating_sub(1));
+        (workspace, panes)
     }
 
     /// Avanza o retrocede de pestaña dando la vuelta.
@@ -297,6 +454,69 @@ mod tests {
         assert_eq!(w.close(other), Closed::Everything);
         assert_eq!(w.focused(), None);
         assert_eq!(w.split(Axis::Rows), None);
+    }
+
+    #[test]
+    fn separadores_arrastrables() {
+        let mut w = Workspace::default();
+        let a = w.new_tab();
+        let b = w.split(Axis::Columns).unwrap();
+        let c = w.split(Axis::Rows).unwrap();
+        let dividers = w.tab().unwrap().dividers(AREA, 1.0);
+        assert_eq!(dividers.len(), 2);
+        assert_eq!(dividers[0].line, Rect { x: 150.0, y: 0.0, w: 1.0, h: 201.0 });
+        assert_eq!((dividers[1].axis, dividers[1].path.clone()), (Axis::Rows, vec![true]));
+        assert!(w.tabs[0].set_divider(&dividers[0], Some((75.0, 0.0))));
+        assert_eq!((rect_of(&w, a).w, rect_of(&w, b).x), (75.0, 76.0));
+        w.tabs[0].set_divider(&dividers[0], Some((-50.0, 0.0)));
+        assert_eq!(rect_of(&w, a).w, 24.0, "no desaparece ningún panel");
+        assert!(w.tabs[0].set_divider(&dividers[0], None));
+        assert_eq!(rect_of(&w, a).w, 150.0);
+        // Cerrar un panel conserva el reparto de lo demás.
+        w.tabs[0].set_divider(&dividers[0], Some((75.0, 0.0)));
+        w.close(c);
+        assert_eq!(rect_of(&w, a).w, 75.0);
+    }
+
+    #[test]
+    fn mover_pestanas() {
+        let mut w = Workspace::default();
+        let ids: Vec<PaneId> = (0..4).map(|_| w.new_tab()).collect();
+        let order = |w: &Workspace| w.tabs.iter().map(|t| t.focused).collect::<Vec<_>>();
+        w.select_tab(1);
+        assert!(w.move_tab(0, 2));
+        assert_eq!(order(&w), [ids[1], ids[2], ids[0], ids[3]]);
+        assert_eq!(w.focused(), Some(ids[1]));
+        assert!(w.move_tab(0, 3));
+        assert_eq!((w.active, w.focused()), (3, Some(ids[1])));
+        assert!(!w.move_tab(1, 1) && !w.move_tab(9, 0));
+    }
+
+    #[test]
+    fn guardar_y_restaurar() {
+        let mut w = Workspace::default();
+        let a = w.new_tab();
+        w.split(Axis::Columns).unwrap();
+        w.split(Axis::Rows).unwrap();
+        w.new_tab();
+        w.select_tab(0);
+        w.focus(a);
+        w.tabs[0].name = Some("api".into());
+        let divider = w.tabs[0].dividers(AREA, 1.0).remove(0);
+        w.tabs[0].set_divider(&divider, Some((60.0, 0.0)));
+        let saved = w.save(true, |id| Some(PathBuf::from(format!("/p{id}"))));
+        let text = saved.to_text().unwrap();
+        let (back, panes) = Workspace::restore(&Saved::from_text(&text).unwrap());
+        assert_eq!(panes.len(), 4);
+        assert_eq!(back.save(true, |id| panes.iter().find(|p| p.0 == id)?.1.clone()), saved);
+        // Un archivo manipulado no abre cientos de paneles ni se rompe.
+        let mut huge = saved.clone();
+        huge.tabs = vec![huge.tabs[0].clone(); 100];
+        huge.active = 999;
+        let (back, panes) = Workspace::restore(&huge);
+        assert!(panes.len() <= MAX_RESTORED && back.active < back.tabs.len());
+        assert_eq!(Saved::from_text("version = 9"), None);
+        assert_eq!(Saved::from_text("basura ["), None);
     }
 
     #[test]

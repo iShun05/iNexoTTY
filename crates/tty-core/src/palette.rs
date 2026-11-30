@@ -28,10 +28,13 @@ pub enum Action {
     NewAntigravity,
     NewGemini,
     NewOpenCode,
+    RenameTab,
+    MoveTabLeft,
+    MoveTabRight,
 }
 
 /// Orden, nombre visible y atajo de macOS.
-pub const ACTIONS: [(Action, &str, &str); 26] = [
+pub const ACTIONS: [(Action, &str, &str); 29] = [
     (Action::NewTab, "Nueva pestaña", "⌘T"),
     (Action::SplitRight, "Dividir a la derecha", "⌘D"),
     (Action::SplitDown, "Dividir abajo", "⇧⌘D"),
@@ -58,6 +61,9 @@ pub const ACTIONS: [(Action, &str, &str); 26] = [
     (Action::NewAntigravity, "Nueva sesión de Antigravity", ""),
     (Action::NewGemini, "Nueva sesión de Gemini", ""),
     (Action::NewOpenCode, "Nueva sesión de opencode", ""),
+    (Action::RenameTab, "Renombrar pestaña", ""),
+    (Action::MoveTabLeft, "Mover pestaña a la izquierda", ""),
+    (Action::MoveTabRight, "Mover pestaña a la derecha", ""),
 ];
 
 /// Minúsculas sin tildes, para que «pestana» encuentre «Pestaña».
@@ -126,7 +132,7 @@ mod tests {
         assert_eq!(p.matches().len(), ACTIONS.len());
         p.edit(|q| q.push_str("PESTANA"));
         assert_eq!(p.chosen(), Some(Action::NewTab));
-        assert_eq!(p.matches().len(), 3);
+        assert_eq!(p.matches().len(), 6, "las tres nuevas también dicen pestaña");
         p.edit(|q| *q = "dvab".into());
         assert_eq!(p.chosen(), Some(Action::SplitDown));
         p.edit(|q| *q = "zzz".into());
@@ -139,7 +145,7 @@ mod tests {
     fn seleccion_circular_y_reinicio() {
         let mut p = Palette::default();
         p.step(-1);
-        assert_eq!(p.chosen(), Some(Action::NewOpenCode));
+        assert_eq!(p.chosen(), Some(Action::MoveTabRight));
         p.edit(|q| q.push('c'));
         assert_eq!(p.selected, 0);
     }

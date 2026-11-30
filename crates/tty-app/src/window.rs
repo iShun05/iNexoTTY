@@ -16,7 +16,9 @@ use tty_core::{
     motion::Tween,
     environment::inherited_to_remove,
     input::{Key, MouseAction, MouseButton as Button, Mods, encode_key, encode_mouse, encode_paste, paste_needs_confirmation},
-    layout::{Axis, Closed, Direction, PaneId, Rect, Workspace},
+    layout::{Axis, Closed, Direction, Divider, PaneId, Rect, Workspace},
+    links::{self, Link, Target},
+    restore::Saved,
     palette::{Action, Palette},
     search::columns_in_row,
     selection::{Point, Selector},
@@ -34,7 +36,7 @@ use winit::{
     event_loop::{ActiveEventLoop, ControlFlow, EventLoopProxy},
     keyboard::ModifiersState,
     platform::modifier_supplement::KeyEventExtModifierSupplement,
-    window::{CursorIcon, Window, WindowId},
+    window::{CursorIcon, UserAttentionType, Window, WindowId},
 };
 
 use crate::keys;
@@ -53,6 +55,11 @@ const SIDEBAR_TIME: u64 = 220;
 const TAB_TIME: u64 = 180;
 const PALETTE_TIME: u64 = 160;
 const HOVER_TIME: u64 = 100;
+/// Margen a cada lado de un separador para poder agarrarlo, en puntos.
+const GRIP: f32 = 4.0;
+const DOUBLE_CLICK: Duration = Duration::from_millis(400);
+/// La sesión se guarda cuando dejan de llegar cambios durante este tiempo.
+const SAVE_DELAY: Duration = Duration::from_millis(800);
 
 #[derive(Debug)]
 pub enum Event {
@@ -90,6 +97,20 @@ struct PaneState {
     last_input: Option<Instant>,
     /// Nombre del proyecto, recalculado al cambiar de directorio.
     project: String,
+    /// Avisos del programa ya contados y si hay alguno sin ver.
+    alerts: u64,
+    attention: bool,
+    /// Directorio con el que se abrió, mientras la shell no anuncie otro.
+    start_dir: Option<PathBuf>,
+}
+
+/// Lo que se está arrastrando con el botón izquierdo, además de la selección.
+enum Drag {
+    Divider(Divider),
+    /// Pestaña, posición inicial y si ya se movió.
+    Tab(usize, f32, bool),
+    /// Indicador de desplazamiento: panel, punto agarrado y última posición pedida.
+    Scroll(PaneId, f32, usize),
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -173,6 +194,16 @@ pub struct App {
     pending_close: Option<(Instant, Closing)>,
     zoom: f32,
     error: Option<String>,
+    drag: Option<Drag>,
+    /// Enlace bajo el puntero con ⌘ pulsada.
+    link: Option<(PaneId, Link)>,
+    /// Nombre que se está escribiendo para la pestaña del panel indicado.
+    rename: Option<(PaneId, String)>,
+    tab_click: Option<(Instant, usize)>,
+    divider_click: Option<(Instant, Vec<bool>)>,
+    session_path: Option<PathBuf>,
+    saved: Option<Saved>,
+    save_at: Option<Instant>,
 }
 
 impl App {
@@ -227,6 +258,20 @@ impl App {
             pending_close: None,
             zoom: 0.0,
             error: None,
+            drag: None,
+            link: None,
+            rename: None,
+            tab_click: None,
+            divider_click: None,
+            session_path: std::env::var_os("INEXOTTY_SESSION")
+                .map(PathBuf::from)
+                .or_else(|| {
+                    let home = std::env::var_os("HOME")?;
+                    Some(PathBuf::from(home).join("Library/Application Support/iNexoTTY/session.toml"))
+                })
+                .filter(|_| std::env::var_os("INEXOTTY_BENCH").is_none()),
+            saved: None,
+            save_at: None,
         }
     }
 
@@ -381,15 +426,223 @@ impl App {
             (old, tween)
         });
         self.hover = hover;
-        if let Some(state) = &self.state {
-            state.window.set_cursor(match hover {
-                None => CursorIcon::Text,
-                Some(Hit::Titlebar | Hit::Sidebar) => CursorIcon::Default,
-                Some(Hit::Search) => CursorIcon::Text,
-                Some(_) => CursorIcon::Pointer,
-            });
+        self.update_cursor();
+        self.redraw();
+    }
+
+    fn update_cursor(&self) {
+        let Some(state) = &self.state else { return };
+        let dragged = match &self.drag {
+            Some(Drag::Divider(d)) => Some(d.axis),
+            _ => None,
+        };
+        let divider = dragged.or_else(|| {
+            (self.mouse_down.is_none() && self.hover.is_none()).then(|| self.divider_at(self.mouse))?.map(|d| d.axis)
+        });
+        state.window.set_cursor(match (self.hover, divider) {
+            (_, Some(Axis::Columns)) => CursorIcon::ColResize,
+            (_, Some(Axis::Rows)) => CursorIcon::RowResize,
+            _ if self.link.is_some() => CursorIcon::Pointer,
+            (None, None) => CursorIcon::Text,
+            (Some(Hit::Titlebar | Hit::Sidebar), _) => CursorIcon::Default,
+            (Some(Hit::Search), _) => CursorIcon::Text,
+            (Some(_), _) => CursorIcon::Pointer,
+        });
+    }
+
+    fn gap(&self) -> f32 {
+        self.state.as_ref().map_or(1.0, |s| (s.window.scale_factor() as f32).max(1.0).round())
+    }
+
+    /// Separador entre paneles bajo el puntero.
+    fn divider_at(&self, position: PhysicalPosition<f64>) -> Option<Divider> {
+        let area = self.content_area()?;
+        let grip = GRIP * self.gap();
+        let (x, y) = (position.x as f32, position.y as f32);
+        self.workspace.tab()?.dividers(area, self.gap()).into_iter().rev().find(|d| {
+            let (dx, dy) = if d.axis == Axis::Columns { (grip, 0.0) } else { (0.0, grip) };
+            let wide = Rect { x: d.line.x - dx, y: d.line.y - dy, w: d.line.w + 2.0 * dx, h: d.line.h + 2.0 * dy };
+            wide.contains(x, y)
+        })
+    }
+
+    /// Posición en el historial del panel, si no está al final o se está arrastrando.
+    fn scroll_position(&self, id: PaneId) -> Option<(f32, f32)> {
+        let pane = self.panes.get(&id)?;
+        let dragging = matches!(self.drag, Some(Drag::Scroll(d, ..)) if d == id);
+        let status = &pane.status;
+        if status.modes.alt_screen || status.scrollback == 0 || (status.scroll_offset == 0 && !dragging) {
+            return None;
+        }
+        let rows = f32::from(pane.size.rows);
+        let total = status.scrollback as f32 + rows;
+        let above = status.scrollback.saturating_sub(status.scroll_offset) as f32;
+        Some((above / total, rows / total))
+    }
+
+    /// Recalcula el enlace bajo el puntero: solo existe con ⌘ pulsada.
+    fn update_link(&mut self) {
+        let command = if cfg!(target_os = "macos") { self.modifiers.super_key() } else { self.modifiers.control_key() };
+        let found = (command && self.palette.is_none() && self.drag.is_none() && self.hover.is_none())
+            .then(|| {
+                let id = self.pane_at(self.mouse)?;
+                let (col, row) = self.cell_in(id, self.mouse)?;
+                let pane = self.panes.get(&id)?;
+                let cwd = pane.status.cwd.as_deref().or(pane.start_dir.as_deref());
+                Some((id, links::link_at(&pane.frame, row, col, cwd, &self.home)?))
+            })
+            .flatten();
+        if found != self.link {
+            self.link = found;
+            self.update_cursor();
+            self.redraw();
+        }
+    }
+
+    fn open_target(&self, target: &Target) {
+        let mut command = std::process::Command::new("/usr/bin/open");
+        match target {
+            Target::Web(url) => command.arg(url),
+            Target::Path(path) if links::opens_directly(path) => command.arg(path),
+            Target::Path(path) => command.arg("-R").arg(path),
+        };
+        match command.spawn() {
+            // Se recoge el proceso para no dejarlo pendiente.
+            Ok(mut child) => {
+                std::thread::spawn(move || child.wait());
+            }
+            Err(error) => eprintln!("no se pudo abrir el enlace: {error}"),
+        }
+    }
+
+    /// Un archivo soltado en la ventana se escribe, escapado, en el panel de debajo.
+    fn drop_file(&mut self, path: &std::path::Path) {
+        let Some(id) = self.pane_at(self.mouse).or_else(|| self.workspace.focused()) else { return };
+        let Some(text) = links::quote_path(path) else { return };
+        self.refocus(|w, _| w.focus(id));
+        let Some(modes) = self.panes.get(&id).map(|p| p.status.modes) else { return };
+        let bytes = encode_paste(&format!("{text} "), modes);
+        self.send(bytes);
+    }
+
+    /// El usuario ha visto el panel con foco: deja de pedir atención.
+    fn seen(&mut self) {
+        if !self.focused {
+            return;
+        }
+        if let Some(pane) = self.focused_pane_mut()
+            && std::mem::take(&mut pane.attention)
+        {
+            self.redraw();
+        }
+    }
+
+    fn start_rename(&mut self, index: usize) {
+        let Some(tab) = self.workspace.tabs.get(index) else { return };
+        let Some(&first) = tab.panes().first() else { return };
+        let current = tab.name.clone().unwrap_or_default();
+        self.rename = Some((first, current));
+        self.side_searching = false;
+        self.close_search();
+        self.redraw();
+    }
+
+    fn renaming_index(&self) -> Option<usize> {
+        let (pane, _) = self.rename.as_ref()?;
+        self.workspace.tabs.iter().position(|t| t.panes().contains(pane))
+    }
+
+    fn finish_rename(&mut self, keep: bool) {
+        let index = self.renaming_index();
+        let Some((_, name)) = self.rename.take() else { return };
+        if keep && let Some(tab) = index.and_then(|i| self.workspace.tabs.get_mut(i)) {
+            let name = name.trim();
+            tab.name = (!name.is_empty()).then(|| name.to_owned());
+            self.changed();
         }
         self.redraw();
+    }
+
+    fn rename_text(&mut self, text: &str) {
+        if let Some((_, name)) = &mut self.rename {
+            name.extend(text.chars().filter(|c| !c.is_control()));
+            *name = name.chars().take(64).collect();
+            self.redraw();
+        }
+    }
+
+    fn rename_key(&mut self, event: &KeyEvent) {
+        match &event.logical_key {
+            WKey::Named(NamedKey::Escape) => self.finish_rename(false),
+            WKey::Named(NamedKey::Enter) => self.finish_rename(true),
+            WKey::Named(NamedKey::Backspace) => {
+                if let Some((_, name)) = &mut self.rename {
+                    name.pop();
+                }
+                self.redraw();
+            }
+            _ => {
+                if let Some(text) = event.text.clone() {
+                    self.rename_text(&text);
+                }
+            }
+        }
+    }
+
+    /// Algo de lo que se guarda ha cambiado.
+    fn changed(&mut self) {
+        if self.session_path.is_some() {
+            self.save_at = Some(Instant::now() + SAVE_DELAY);
+        }
+    }
+
+    fn save_session(&mut self) {
+        self.save_at = None;
+        let Some(path) = &self.session_path else { return };
+        if !self.config.restore_session {
+            return;
+        }
+        let saved = self.workspace.save(self.sidebar, |id| {
+            let pane = self.panes.get(&id)?;
+            pane.status.cwd.clone().or_else(|| pane.start_dir.clone())
+        });
+        if saved.tabs.is_empty() {
+            // Se cerró el último panel: la próxima vez se empieza de cero.
+            let _ = std::fs::remove_file(path);
+            self.saved = None;
+        } else if self.saved.as_ref() != Some(&saved) {
+            match saved.store(path) {
+                Ok(()) => self.saved = Some(saved),
+                Err(error) => eprintln!("no se pudo guardar la sesión: {error}"),
+            }
+        }
+    }
+
+    /// Abre los paneles de la última vez; `false` si no había nada que recuperar.
+    fn restore_session(&mut self) -> bool {
+        let saved = self
+            .session_path
+            .as_deref()
+            .filter(|_| self.config.restore_session)
+            .and_then(Saved::load);
+        let Some(saved) = saved else { return false };
+        let (workspace, panes) = Workspace::restore(&saved);
+        if panes.is_empty() {
+            return false;
+        }
+        self.workspace = workspace;
+        if saved.sidebar {
+            self.sidebar = true;
+            self.motion.sidebar = Tween::still(1.0);
+            self.poll_soon();
+        }
+        for (id, cwd) in panes {
+            if let Err(error) = self.spawn_pane(id, cwd) {
+                self.workspace.close(id);
+                self.config_error = Some(format!("no se pudo recuperar un panel: {error}"));
+            }
+        }
+        !self.panes.is_empty()
     }
 
     /// Coloca los paneles de la pestaña activa y ajusta sus rejillas.
@@ -410,6 +663,8 @@ impl App {
             }
         }
         state.window.request_redraw();
+        self.link = None;
+        self.changed();
     }
 
     fn reconfigure(&mut self) {
@@ -449,8 +704,10 @@ impl App {
         });
         let size = planned.unwrap_or(Size { cols: 80, rows: 24 });
         let (proxy, scrollback) = (self.proxy.clone(), self.config.scrollback);
+        let command = self.command(cwd);
+        let start_dir = command.cwd.clone();
         let session = Session::spawn(
-            self.command(cwd),
+            command,
             size,
             move |size| GhosttyEngine::new(size, scrollback).map_err(|e| e.to_string()),
             move || {
@@ -468,7 +725,10 @@ impl App {
             agent_state: None,
             since: Instant::now(),
             last_input: None,
-            project: agents::project_name(&self.home, &self.home),
+            project: agents::project_name(start_dir.as_deref().unwrap_or(&self.home), &self.home),
+            alerts: 0,
+            attention: false,
+            start_dir,
         };
         self.panes.insert(id, pane);
         Ok(())
@@ -604,7 +864,7 @@ impl App {
                     project: pane.project.clone(),
                     title: Self::title_of(pane),
                     agent: pane.agent,
-                    state: pane.agent_state,
+                    state: if pane.attention { Some(AgentState::Attention) } else { pane.agent_state },
                     since: pane.agent.map(|_| agents::ago(pane.since.elapsed())).unwrap_or_default(),
                     focused: Some(id) == focused,
                 })
@@ -615,6 +875,7 @@ impl App {
 
     fn toggle_sidebar(&mut self) {
         self.sidebar = !self.sidebar;
+        self.changed();
         self.side_searching = false;
         self.side_scroll = 0.0;
         let duration = self.duration(SIDEBAR_TIME);
@@ -674,7 +935,16 @@ impl App {
         self.side_searching = hit == Hit::Search;
         match hit {
             Hit::Toggle => self.toggle_sidebar(),
-            Hit::Tab(index) => self.refocus(|w, _| w.select_tab(index)),
+            Hit::Tab(index) => {
+                self.refocus(|w, _| w.select_tab(index));
+                let double = self.tab_click.take().is_some_and(|(at, i)| i == index && at.elapsed() < DOUBLE_CLICK);
+                if double {
+                    self.start_rename(index);
+                } else {
+                    self.tab_click = Some((Instant::now(), index));
+                    self.drag = Some(Drag::Tab(index, self.mouse.x as f32, false));
+                }
+            }
             Hit::CloseTab(index) => self.close_tab(event_loop, index),
             Hit::NewTab => self.open(None),
             Hit::Titlebar => {
@@ -733,6 +1003,8 @@ impl App {
         self.close_search();
         self.preedit.clear();
         self.pending_paste = None;
+        self.seen();
+        self.changed();
         self.redraw();
     }
 
@@ -816,6 +1088,16 @@ impl App {
             Action::NewAntigravity => self.launch(Agent::Antigravity),
             Action::NewGemini => self.launch(Agent::Gemini),
             Action::NewOpenCode => self.launch(Agent::OpenCode),
+            Action::RenameTab => self.start_rename(self.workspace.active),
+            Action::MoveTabLeft | Action::MoveTabRight => {
+                let from = self.workspace.active;
+                let to = if action == Action::MoveTabLeft { from.checked_sub(1) } else { Some(from + 1) };
+                if to.is_some_and(|to| self.workspace.move_tab(from, to)) {
+                    self.motion.tab_x = Tween::still(-1.0);
+                    self.changed();
+                    self.redraw();
+                }
+            }
             Action::NextTheme => {
                 let current = THEMES.iter().position(|&n| n == self.theme().name).unwrap_or(0);
                 self.theme_choice = Some((current + 1) % THEMES.len());
@@ -888,7 +1170,8 @@ impl App {
         }
         pane.session.input(bytes);
         pane.last_input = Some(Instant::now());
-        if pane.selector.clear() || had_paste || had_close {
+        let answered = std::mem::take(&mut pane.attention);
+        if pane.selector.clear() || had_paste || had_close || answered {
             self.redraw();
         }
     }
@@ -1039,6 +1322,12 @@ impl App {
             self.palette_key(event_loop, &event);
             return;
         }
+        if self.rename.is_some() {
+            if self.preedit.is_empty() {
+                self.rename_key(&event);
+            }
+            return;
+        }
         // ⌘1…⌘9 eligen pestaña.
         if command
             && let Some(n @ 1..=9) = keys::character(&event.key_without_modifiers()).and_then(|c| c.to_digit(10))
@@ -1128,9 +1417,15 @@ impl App {
 
     fn mouse_moved(&mut self, position: PhysicalPosition<f64>) {
         self.mouse = position;
+        if self.drag.is_some() {
+            self.drag_to(position);
+            return;
+        }
         if self.mouse_down.is_none() {
             let hit = self.current_layout().map(|l| l.hit(position.x as f32, position.y as f32));
             self.set_hover(hit.filter(|h| *h != Hit::Content && self.palette.is_none()));
+            self.update_cursor();
+            self.update_link();
         }
         // Un arrastre sigue en el panel donde empezó aunque el puntero salga.
         let Some(id) = self.mouse_down.map(|(_, id)| id).or_else(|| self.pane_at(position)) else { return };
@@ -1150,6 +1445,86 @@ impl App {
         }
     }
 
+    fn drag_to(&mut self, position: PhysicalPosition<f64>) {
+        let (x, y) = (position.x as f32, position.y as f32);
+        match self.drag.take() {
+            Some(Drag::Divider(divider)) => {
+                let index = self.workspace.active;
+                if self.workspace.tabs.get_mut(index).is_some_and(|t| t.set_divider(&divider, Some((x, y)))) {
+                    self.drag = Some(Drag::Divider(divider));
+                    self.relayout();
+                } else {
+                    self.drag = Some(Drag::Divider(divider));
+                }
+            }
+            Some(Drag::Tab(mut index, start, mut moved)) => {
+                moved |= (x - start).abs() > 6.0 * self.gap();
+                if moved
+                    && let Some(layout) = self.current_layout()
+                    && let Some(over) = layout.tabs.iter().position(|t| x >= t.x && x < t.x + t.w)
+                    && self.workspace.move_tab(index, over)
+                {
+                    index = over;
+                    self.tab_click = None;
+                    self.motion.tab_x = Tween::still(-1.0);
+                    self.changed();
+                    self.redraw();
+                }
+                self.drag = Some(Drag::Tab(index, start, moved));
+            }
+            Some(Drag::Scroll(id, grab, mut last)) => {
+                if let Some((state, pane)) = self.state.as_ref().zip(self.panes.get_mut(&id))
+                    && let Some(rows) = Some(f32::from(pane.size.rows))
+                {
+                    let history = pane.status.scrollback as f32;
+                    let size = rows / (history + rows).max(1.0);
+                    let top = state.gpu.renderer.scroll_thumb(pane.area, (0.0, size));
+                    let bottom = state.gpu.renderer.scroll_thumb(pane.area, (1.0 - size, size));
+                    let travel = (bottom.y - top.y).max(1.0);
+                    let share = ((y - grab - top.y) / travel).clamp(0.0, 1.0);
+                    let offset = ((1.0 - share) * history).round() as usize;
+                    if offset != last {
+                        pane.session.scroll(last as isize - offset as isize);
+                        pane.selector.clear();
+                        last = offset;
+                    }
+                }
+                self.drag = Some(Drag::Scroll(id, grab, last));
+            }
+            None => {}
+        }
+    }
+
+    /// Empieza a arrastrar un separador o el indicador de desplazamiento.
+    fn grab(&mut self, position: PhysicalPosition<f64>) -> bool {
+        let (x, y) = (position.x as f32, position.y as f32);
+        if let Some(divider) = self.divider_at(position) {
+            let double = self.divider_click.take().is_some_and(|(at, path)| path == divider.path && at.elapsed() < DOUBLE_CLICK);
+            if double {
+                // Doble clic: repartir otra vez por igual.
+                let index = self.workspace.active;
+                if self.workspace.tabs.get_mut(index).is_some_and(|t| t.set_divider(&divider, None)) {
+                    self.relayout();
+                }
+            } else {
+                self.divider_click = Some((Instant::now(), divider.path.clone()));
+                self.drag = Some(Drag::Divider(divider));
+            }
+            return true;
+        }
+        let Some(id) = self.pane_at(position) else { return false };
+        let Some(position) = self.scroll_position(id) else { return false };
+        let (Some(state), Some(pane)) = (&self.state, self.panes.get(&id)) else { return false };
+        let thumb = state.gpu.renderer.scroll_thumb(pane.area, position);
+        let grip = GRIP * self.gap();
+        let wide = Rect { x: thumb.x - grip, w: thumb.w + 2.0 * grip, ..thumb };
+        if !wide.contains(x, y) {
+            return false;
+        }
+        self.drag = Some(Drag::Scroll(id, y - thumb.y, pane.status.scroll_offset));
+        true
+    }
+
     fn mouse_button(&mut self, event_loop: &ActiveEventLoop, pressed: bool, button: MouseButton) {
         let button = match button {
             MouseButton::Left => Button::Left,
@@ -1158,7 +1533,15 @@ impl App {
             _ => return,
         };
         let position = self.mouse;
+        if !pressed && button == Button::Left && self.drag.take().is_some() {
+            self.update_cursor();
+            self.redraw();
+            return;
+        }
         if pressed {
+            if self.rename.is_some() {
+                self.finish_rename(true);
+            }
             if self.palette.take().is_some() {
                 self.redraw();
                 return;
@@ -1176,6 +1559,17 @@ impl App {
             }
             if std::mem::take(&mut self.side_searching) {
                 self.redraw();
+            }
+            if button == Button::Left {
+                if let Some((id, link)) = self.link.clone() {
+                    self.refocus(|w, _| w.focus(id));
+                    self.open_target(&link.target);
+                    return;
+                }
+                if self.grab(position) {
+                    self.update_cursor();
+                    return;
+                }
             }
             let Some(id) = self.pane_at(position) else { return };
             self.refocus(|w, _| w.focus(id));
@@ -1264,6 +1658,7 @@ impl App {
     }
 
     fn session_changed(&mut self, event_loop: &ActiveEventLoop, id: PaneId) {
+        let seen = self.focused && self.workspace.focused() == Some(id);
         let Some(pane) = self.panes.get_mut(&id) else { return };
         let previous_offset = pane.status.scroll_offset;
         pane.status = pane.session.snapshot(&mut pane.frame);
@@ -1271,10 +1666,29 @@ impl App {
             pane.selector.clear();
         }
         pane.selector.validate(&pane.frame);
+        let mut moved = false;
         if let Some(cwd) = &pane.status.cwd {
-            pane.project = agents::project_name(cwd, &self.home);
+            let project = agents::project_name(cwd, &self.home);
+            moved = pane.start_dir.as_ref() != Some(cwd);
+            pane.start_dir = Some(cwd.clone());
+            pane.project = project;
         }
+        let alerted = pane.status.alerts > pane.alerts;
+        pane.alerts = pane.status.alerts;
+        pane.attention |= alerted && !seen;
         let exited = pane.status.exited;
+        if moved {
+            self.changed();
+        }
+        // El enlace señalado puede haberse movido con la salida.
+        if self.link.as_ref().is_some_and(|l| l.0 == id) {
+            self.link = None;
+            self.update_link();
+        }
+        // Con la ventana en segundo plano el Dock llama la atención sin robar el foco.
+        if alerted && !self.focused && let Some(state) = &self.state {
+            state.window.request_user_attention(Some(UserAttentionType::Informational));
+        }
         self.poll_soon();
         // Una salida correcta cierra el panel; si falla, se muestra.
         if exited == Some(0) {
@@ -1285,14 +1699,21 @@ impl App {
     }
 
     fn tab_titles(&self) -> Vec<TabLabel> {
+        let renaming = self.renaming_index();
         self.workspace
             .tabs
             .iter()
-            .map(|tab| {
+            .enumerate()
+            .map(|(index, tab)| {
                 let pane = self.panes.get(&tab.focused);
+                let title = match &self.rename {
+                    Some((_, name)) if renaming == Some(index) => format!("{name}▏"),
+                    _ => tab.name.clone().unwrap_or_else(|| pane.map_or_else(|| "shell".into(), Self::title_of)),
+                };
                 TabLabel {
-                    title: pane.map_or_else(|| "shell".into(), Self::title_of),
+                    title,
                     agent: pane.and_then(|p| p.agent),
+                    attention: tab.panes().iter().any(|id| self.panes.get(id).is_some_and(|p| p.attention)),
                 }
             })
             .collect()
@@ -1324,7 +1745,8 @@ impl App {
             return Some(format!("Buscar: {query}▏  {result}   ⏎ anterior · ⇧⏎ siguiente · Esc"));
         }
         if !focused {
-            return None;
+            // Un panel visible sin foco enseña lo que pide el programa.
+            return self.panes.get(&id).filter(|p| p.attention).and_then(|p| p.status.notice.clone());
         }
         if let Some((_, _, text)) = self.pending_paste.as_ref().filter(|(at, pane, _)| at.elapsed() < CONFIRM && *pane == id) {
             return Some(format!("Vas a pegar {} líneas. Repite ⌘V para confirmar.", text.lines().count()));
@@ -1379,6 +1801,7 @@ impl App {
             .iter()
             .any(|t| t.running(now))
             || motion.leaving.is_some_and(|(_, t)| t.running(now));
+        let scrolls: Vec<Option<(f32, f32)>> = visible.iter().map(|&id| self.scroll_position(id)).collect();
         let Some(state) = &mut self.state else { return false };
         state.window.set_title(&title);
         let gpu = &mut state.gpu;
@@ -1412,12 +1835,14 @@ impl App {
                     .collect()
             })
             .collect();
+        let empty: &[(u16, u16, u16)] = &[];
         let panes: Vec<tty_render::Pane<'_>> = visible
             .iter()
             .zip(&selections)
             .zip(&banners)
             .zip(&marks)
-            .filter_map(|(((id, selected), banner), marks)| {
+            .zip(&scrolls)
+            .filter_map(|((((id, selected), banner), marks), scroll)| {
                 let pane = self.panes.get(id)?;
                 let has_focus = Some(*id) == focused_id;
                 Some(tty_render::Pane {
@@ -1429,6 +1854,8 @@ impl App {
                     focused: self.focused && has_focus && self.palette.is_none(),
                     preedit: if has_focus && self.palette.is_none() { &self.preedit } else { "" },
                     banner: banner.as_deref(),
+                    link: self.link.as_ref().filter(|l| l.0 == *id).map_or(empty, |l| &l.1.cells),
+                    scroll: *scroll,
                 })
             })
             .collect();
@@ -1524,8 +1951,11 @@ impl ApplicationHandler<Event> for App {
         crate::menu::install();
         let started = self.init(event_loop).and_then(|state| {
             self.state = Some(state);
-            let id = self.workspace.new_tab();
-            self.spawn_pane(id, None)?;
+            if !self.restore_session() {
+                self.workspace = Workspace::default();
+                let id = self.workspace.new_tab();
+                self.spawn_pane(id, None)?;
+            }
             self.relayout();
             Ok(())
         });
@@ -1557,6 +1987,9 @@ impl ApplicationHandler<Event> for App {
             self.pending_close = None;
             changed = true;
         }
+        if self.save_at.is_some_and(|at| Instant::now() >= at) {
+            self.save_session();
+        }
         let next = [self.pending_paste.as_ref().map(|p| p.0), self.pending_close.map(|p| p.0)]
             .into_iter()
             .flatten()
@@ -1581,10 +2014,17 @@ impl ApplicationHandler<Event> for App {
             self.next_pulse = Some(Instant::now() + PULSE_FRAME);
             changed = true;
         }
-        let wake = [next.map(|at| at + CONFIRM), self.poll_at, self.next_pulse].into_iter().flatten().min();
+        let wake = [next.map(|at| at + CONFIRM), self.poll_at, self.next_pulse, self.save_at].into_iter().flatten().min();
         event_loop.set_control_flow(wake.map_or(ControlFlow::Wait, ControlFlow::WaitUntil));
         if changed {
             self.redraw();
+        }
+    }
+
+    fn exiting(&mut self, _: &ActiveEventLoop) {
+        // Sin error de arranque se guarda el último estado.
+        if self.state.is_some() && self.error.is_none() {
+            self.save_session();
         }
     }
 
@@ -1613,9 +2053,20 @@ impl ApplicationHandler<Event> for App {
                 self.focused = focused;
                 self.reduce_motion = system_reduces_motion();
                 self.report_focus(self.workspace.focused(), focused);
+                if focused {
+                    self.seen();
+                } else {
+                    // Sin foco no llegan los cambios de teclas.
+                    self.link = None;
+                    self.drag = None;
+                }
                 self.redraw();
             }
-            WindowEvent::ModifiersChanged(modifiers) => self.modifiers = modifiers.state(),
+            WindowEvent::ModifiersChanged(modifiers) => {
+                self.modifiers = modifiers.state();
+                self.update_link();
+            }
+            WindowEvent::DroppedFile(path) => self.drop_file(&path),
             WindowEvent::KeyboardInput { event, is_synthetic: false, .. } => self.key(event_loop, event),
             WindowEvent::Ime(Ime::Preedit(text, _)) => {
                 self.preedit = text;
@@ -1625,6 +2076,7 @@ impl ApplicationHandler<Event> for App {
                 self.preedit.clear();
                 match &mut self.palette {
                     Some(palette) => palette.edit(|q| q.push_str(&text)),
+                    None if self.rename.is_some() => self.rename_text(&text),
                     None if self.search.is_some() => self.edit_search(|q| q.push_str(&text)),
                     None if self.side_searching => self.side_query.push_str(&text),
                     None => self.send(text.into_bytes()),

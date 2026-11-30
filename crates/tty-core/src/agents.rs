@@ -100,6 +100,8 @@ pub enum State {
     Working,
     /// El agente está quieto: probablemente espera una respuesta.
     Waiting,
+    /// El programa pidió atención (campana o notificación) y aún no se le ha respondido.
+    Attention,
 }
 
 /// Sin salida durante este tiempo se considera que espera.
@@ -139,7 +141,7 @@ pub struct Entry {
     pub project: String,
     pub title: String,
     pub agent: Option<Agent>,
-    /// Solo para agentes.
+    /// Para agentes y para cualquier panel que pida atención.
     pub state: Option<State>,
     pub since: String,
     pub focused: bool,
@@ -159,7 +161,7 @@ impl Filter {
     fn accepts(self, entry: &Entry) -> bool {
         match self {
             Self::All => true,
-            Self::Waiting => entry.state == Some(State::Waiting),
+            Self::Waiting => matches!(entry.state, Some(State::Waiting | State::Attention)),
             Self::Working => entry.state == Some(State::Working),
         }
     }

@@ -1,5 +1,24 @@
 # Historial de iNexoTTY
 
+## v0.10 — 2026-11-30
+
+**Añadido** (macOS)
+
+- ⌘ + clic en direcciones y rutas; los archivos solo se muestran en el Finder.
+- Arrastrar archivos escribe su ruta escapada.
+- Separadores arrastrables, indicador de historial, renombrar y reordenar pestañas.
+- Recuperación de pestañas, divisiones, nombres y carpetas (`restore_session`).
+- Avisos de campana y notificaciones OSC 9 / 777: panel marcado y aviso en el Dock.
+
+**Límites conocidos**
+
+- Sin hipervínculos OSC 8. Un enlace dibujado con saltos de línea propios del programa no se une.
+- Las funciones nuevas de ratón no se han probado a mano.
+
+**Archivos y pruebas**
+
+- `crates/tty-core/src/{links,signals,restore,layout,session}.rs`, `tty-app`, `tty-render`. 77 pruebas en macOS; recuperación de sesión comprobada en una copia aislada (3 paneles en sus carpetas, 0 % de CPU en reposo).
+
 ## v0.9 — 2026-11-30
 
 **Añadido**

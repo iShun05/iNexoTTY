@@ -3,7 +3,7 @@
 <p align="center">Terminal nativa, rápida y modular, escrita en Rust, con libghostty-vt y dibujo por GPU.</p>
 <p align="center">[iNexo](https://github.com/iShun05/Nexo) · **iNexoTTY** · [iRelevo](https://github.com/iShun05/iRelevo)</p>
 <p align="center"><img src="docs/captura.png" width="900" alt="iNexoTTY con datos de ejemplo"></p>
-**Versión actual:** v0.9 · **Plataforma publicada:** macOS 13 o posterior, Apple Silicon (probada en macOS 27.2.1). Linux y Windows llegan en la fase 2.
+**Versión actual:** v0.10 · **Plataforma publicada:** macOS 13 o posterior, Apple Silicon (probada en macOS 27.2.1). Linux y Windows llegan en la fase 2.
 
 ## Descargar e instalar
 1. Descarga [iNexoTTY.zip](https://github.com/iShun05/iNexoTTY/releases/latest/download/iNexoTTY.zip).
@@ -18,6 +18,13 @@
 - Búsqueda en el historial sin distinguir mayúsculas ni tildes.
 - Salto entre órdenes (necesita la integración de la shell) y cinco temas sobre negro.
 - Pide confirmación antes de cerrar si hay un programa en marcha.
+- ⌘ + clic abre direcciones `http`, `https` y `mailto` y carpetas; los archivos se muestran en el Finder (nunca se ejecutan).
+- Arrastra archivos a un panel para escribir su ruta ya escapada.
+- Arrastra los separadores para cambiar el tamaño de los paneles; doble clic los iguala.
+- Indicador de posición en el historial, que se puede arrastrar.
+- Doble clic en una pestaña para renombrarla; arrástrala para cambiar su orden.
+- Al abrir recupera pestañas, divisiones, nombres y carpetas (`restore_session = false` lo desactiva). No guarda órdenes ni su salida.
+- Si un programa toca la campana o envía una notificación (OSC 9 o 777), su panel queda marcado hasta que lo miras, y el icono del Dock avisa sin robar el foco.
 - Tu shell de acceso, color verdadero, Unicode, emoji y programas de pantalla completa.
 - Historial con rueda o Mayús+RePág/AvPág.
 - Selección arrastrando, con doble y triple clic.
@@ -27,6 +34,7 @@
 | Atajo | Acción |
 |---|---|
 | ⇧⌘P | paleta de órdenes |
+| ⌘ + clic | abrir enlace o mostrar archivo |
 | ⌘B | barra de sesiones |
 | ⌘F | buscar (⏎ anterior, ⇧⏎ siguiente, Esc salir) |
 | ⌘↑ / ⌘↓ | orden anterior / siguiente |
@@ -43,7 +51,7 @@
 Versión y contacto: menú **iNexoTTY → Acerca de iNexoTTY**.
 
 ## Configuración
-Archivo `~/.config/inexotty/config.toml` (⌘, lo crea). Opciones: `scrollback`, `option_as_alt`, `confirm_multiline_paste`, `animations`, `shell`, `[font] family, size` y `[theme] name, background, foreground, cursor, selection, palette`.
+Archivo `~/.config/inexotty/config.toml` (⌘, lo crea). Opciones: `scrollback`, `option_as_alt`, `confirm_multiline_paste`, `animations`, `restore_session`, `shell`, `[font] family, size` y `[theme] name, background, foreground, cursor, selection, palette`.
 
 Temas incluidos: `inexo`, `gris`, `polar`, `ambar` y `contraste`. La paleta («Cambiar de tema») los prueba sin guardarlos; para fijar uno, escribe `name` en `[theme]`.
 
@@ -85,7 +93,8 @@ Con `INEXOTTY_SIGN_IDENTITY` se firma con tu certificado; sin ella, de forma loc
 ## Versiones y código fuente
 | Versión | Fecha | Cambios | Código |
 |---|---|---|---|
-| [`v0.9`](https://github.com/iShun05/iNexoTTY/releases/tag/v0.9) **(actual)** | 2026-11-30 | Código abierto (MIT) e imágenes | [Ver código](https://github.com/iShun05/iNexoTTY/tree/v0.9) · [ZIP](https://github.com/iShun05/iNexoTTY/archive/refs/tags/v0.9.zip) |
+| [`v0.10`](https://github.com/iShun05/iNexoTTY/releases/tag/v0.10) **(actual)** | 2026-11-30 | Enlaces, arrastrar archivos, paneles redimensionables, pestañas, sesión y avisos | [Ver código](https://github.com/iShun05/iNexoTTY/tree/v0.10) · [ZIP](https://github.com/iShun05/iNexoTTY/archive/refs/tags/v0.10.zip) |
+| [`v0.9`](https://github.com/iShun05/iNexoTTY/releases/tag/v0.9) | 2026-11-30 | Código abierto (MIT) e imágenes | [Ver código](https://github.com/iShun05/iNexoTTY/tree/v0.9) · [ZIP](https://github.com/iShun05/iNexoTTY/archive/refs/tags/v0.9.zip) |
 | [`v0.8`](https://github.com/iShun05/iNexoTTY/releases/tag/v0.8) | 2026-11-30 | Icono nuevo en matriz de puntos | [Ver código](https://github.com/iShun05/iNexoTTY/tree/v0.8) · [ZIP](https://github.com/iShun05/iNexoTTY/archive/refs/tags/v0.8.zip) |
 | [`v0.7`](https://github.com/iShun05/iNexoTTY/releases/tag/v0.7) | 2026-11-30 | Rediseño de la interfaz y animaciones | [Ver código](https://github.com/iShun05/iNexoTTY/tree/v0.7) · [ZIP](https://github.com/iShun05/iNexoTTY/archive/refs/tags/v0.7.zip) |
 | [`v0.6`](https://github.com/iShun05/iNexoTTY/releases/tag/v0.6) | 2026-11-30 | Barra de sesiones y agentes | [Ver código](https://github.com/iShun05/iNexoTTY/tree/v0.6) · [ZIP](https://github.com/iShun05/iNexoTTY/archive/refs/tags/v0.6.zip) |

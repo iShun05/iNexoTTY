@@ -12,7 +12,10 @@ use crossbeam_channel::{Receiver, Sender, at, never, select, unbounded};
 use tty_pty::{Command, Pty};
 use tty_vt::{Frame, Modes, Size, VtEngine};
 
-use crate::search::{matching_rows, pick, scroll_delta};
+use crate::{
+    search::{matching_rows, pick, scroll_delta},
+    signals::{Scanner, Signal},
+};
 
 /// Como mucho se publica una pantalla en este intervalo: preparar una tras cada
 /// lectura del PTY (unos 1 KiB en macOS) costaba más que analizar la salida.
@@ -32,6 +35,12 @@ pub struct Status {
     pub last_output: Option<Instant>,
     /// Código de salida cuando el programa terminó.
     pub exited: Option<u32>,
+    /// Líneas de historial por encima de la pantalla.
+    pub scrollback: usize,
+    /// Cuántas veces ha pedido atención el programa (campana o notificación).
+    pub alerts: u64,
+    /// Texto de la última notificación; vacío si solo sonó la campana.
+    pub notice: Option<String>,
 }
 
 /// Posición dentro de las filas que coinciden.
@@ -102,6 +111,9 @@ impl Session {
             frame: Frame::default(),
             search: None,
             last_output: None,
+            signals: Scanner::default(),
+            alerts: 0,
+            notice: None,
             wake,
         };
         thread::Builder::new().name("vt".into()).spawn(move || match make(size) {
@@ -220,6 +232,9 @@ struct Worker<W> {
     frame: Frame,
     search: Option<Search>,
     last_output: Option<Instant>,
+    signals: Scanner,
+    alerts: u64,
+    notice: Option<String>,
     wake: W,
 }
 
@@ -241,6 +256,9 @@ impl<W: Fn()> Worker<W> {
             found: self.search.as_ref().map(|s| s.found),
             last_output: self.last_output,
             exited,
+            scrollback: engine.scrollback_len(),
+            alerts: self.alerts,
+            notice: self.notice.clone(),
         };
         let mut shared = lock(&self.shared);
         shared.frame.rows.resize_with(self.frame.rows.len(), Default::default);
@@ -323,7 +341,16 @@ impl<W: Fn()> Worker<W> {
         }
     }
 
-    fn feed(&self, engine: &mut dyn VtEngine, bytes: &[u8]) {
+    fn feed(&mut self, engine: &mut dyn VtEngine, bytes: &[u8]) {
+        let mut found = Vec::new();
+        self.signals.feed(bytes, &mut found);
+        for signal in found {
+            self.alerts += 1;
+            self.notice = match signal {
+                Signal::Notice(text) => Some(text),
+                Signal::Bell => None,
+            };
+        }
         engine.feed(bytes);
         let replies = engine.take_replies();
         if !replies.is_empty() {

@@ -52,6 +52,10 @@ pub struct Pane<'a> {
     pub preedit: &'a str,
     /// Aviso en la parte baja del panel.
     pub banner: Option<&'a str>,
+    /// Enlace señalado: fila y columnas primera y última.
+    pub link: &'a [(u16, u16, u16)],
+    /// Posición en el historial: inicio y tamaño del tramo visible, de 0 a 1.
+    pub scroll: Option<(f32, f32)>,
 }
 
 /// Todo lo que se ve en la ventana.
@@ -523,6 +527,15 @@ impl GridRenderer {
             let mark = Rect { x: x0.round(), y: y.round(), w: x1.round() - x0.round(), h: ch };
             below.push(self.fill(inside(mark), Rgb(0xb0, 0x82, 0x1c), 0.65, self.scale * 3.0));
         }
+        for &(row, first, last) in pane.link {
+            let (x0, y) = at(usize::from(first), usize::from(row));
+            let x1 = at(usize::from(last) + 1, usize::from(row)).0;
+            let under = Rect { x: x0.round(), y: (y + ch - 2.0 * line).round(), w: x1.round() - x0.round(), h: line };
+            above.push(self.fill(inside(under), self.theme.cursor, 1.0, 0.0));
+        }
+        if let Some(thumb) = pane.scroll.map(|s| self.scroll_thumb(pane.area, s)) {
+            above.push(self.fill(inside(thumb), self.theme.foreground, 0.32, thumb.w / 2.0));
+        }
         let cursor = pane.frame.cursor;
         if !cursor.visible || !pane.preedit.is_empty() {
             self.cursors.remove(&pane.id);
@@ -550,6 +563,16 @@ impl GridRenderer {
             });
         }
         moving
+    }
+
+    /// Indicador de desplazamiento en el borde derecho; también sirve para arrastrarlo.
+    pub fn scroll_thumb(&self, area: Rect, (start, size): (f32, f32)) -> Rect {
+        let pad = (3.0 * self.scale).round();
+        let track = (area.h - 2.0 * pad).max(1.0);
+        let h = (track * size).max(24.0 * self.scale).min(track).round();
+        let travel = if size < 1.0 { (start / (1.0 - size)).clamp(0.0, 1.0) } else { 0.0 };
+        let w = (4.0 * self.scale).round();
+        Rect { x: area.x + area.w - w - pad, y: (area.y + pad + (track - h) * travel).round(), w, h }
     }
 
     /// Dibuja la escena. Devuelve `true` si queda alguna animación propia en curso.

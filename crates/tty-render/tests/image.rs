@@ -126,8 +126,8 @@ fn interfaz_y_terminal() {
     // Una pestaña, sin barra lateral.
     let layout = Layout::compute(&Input { width: W as f32, height: H as f32, scale: SCALE, sidebar: 0.0, tabs: 1, fullscreen: false, rows: &[], scroll: 0.0 });
     let c = layout.content;
-    let pane = Pane { id: 1, area: c, frame: &text, selected: Some(&selected), marks: &[(0, 0, 7)], focused: true, preedit: "", banner: Some("Hay un programa en marcha. Repite la orden para cerrar.") };
-    let tabs = [TabLabel { title: "zsh".into(), agent: None }];
+    let pane = Pane { id: 1, area: c, frame: &text, selected: Some(&selected), marks: &[(0, 0, 7)], focused: true, preedit: "", banner: Some("Hay un programa en marcha. Repite la orden para cerrar."), link: &[], scroll: None };
+    let tabs = [TabLabel { title: "zsh".into(), agent: None, attention: false }];
     let side = || SideView { filter: Filter::All, query: "", searching: false, pulse: 0.3 };
     let scene = Scene { layout: &layout, panes: std::slice::from_ref(&pane), tabs: &tabs, active_tab: 0, highlight: layout.tabs[0], hover: Hover::default(), sidebar: side(), palette: None, fade: 0.0 };
     let image = gpu.draw(&scene, "sencilla");
@@ -164,13 +164,13 @@ fn interfaz_y_terminal() {
     let half = (c.w / 2.0).floor();
     let other = frame("~/proyecto\r\n$ cargo test\r\n\x1b[32mtest result: ok\x1b[0m\r\n$ ");
     let panes = [
-        Pane { id: 1, area: Rect { w: half, ..c }, frame: &text, selected: None, marks: &[], focused: true, preedit: "", banner: None },
-        Pane { id: 2, area: Rect { x: c.x + half + 2.0, w: c.w - half - 2.0, ..c }, frame: &other, selected: None, marks: &[], focused: false, preedit: "", banner: None },
+        Pane { id: 1, area: Rect { w: half, ..c }, frame: &text, selected: None, marks: &[], focused: true, preedit: "", banner: None, link: &[], scroll: None },
+        Pane { id: 2, area: Rect { x: c.x + half + 2.0, w: c.w - half - 2.0, ..c }, frame: &other, selected: None, marks: &[], focused: false, preedit: "", banner: None, link: &[], scroll: None },
     ];
     let tabs = [
-        TabLabel { title: "claude".into(), agent: Some(Agent::Claude) },
-        TabLabel { title: "un título muy largo que debe recortarse en su pestaña".into(), agent: Some(Agent::Codex) },
-        TabLabel { title: "zsh".into(), agent: None },
+        TabLabel { title: "claude".into(), agent: Some(Agent::Claude), attention: false },
+        TabLabel { title: "un título muy largo que debe recortarse en su pestaña".into(), agent: Some(Agent::Codex), attention: false },
+        TabLabel { title: "zsh".into(), agent: None, attention: false },
     ];
     let hover = Hover { on: Some(Hit::Tab(1)), leaving: Some((Hit::Launch(Agent::Gemini), 0.6)) };
     let scene = Scene { layout: &layout, panes: &panes, tabs: &tabs, active_tab: 0, highlight: layout.tabs[0], hover, sidebar: side(), palette: None, fade: 0.0 };
@@ -188,6 +188,36 @@ fn interfaz_y_terminal() {
     assert!(image.at(c.x + c.w - 40.0, c.y + c.h - 40.0).1 <= behind.1, "el fondo se atenúa");
     let panel = Rect { x: W as f32 / 2.0 - 400.0, y: 150.0, w: 800.0, h: 200.0 };
     assert!(image.count(panel, |p| p.0 > 180) > 100, "texto de la paleta");
+}
+
+#[test]
+fn enlace_desplazamiento_y_atencion() {
+    let Some(mut gpu) = Gpu::new() else { return };
+    let text = frame("ver https://ejemplo.es\r\n");
+    let layout = Layout::compute(&Input { width: W as f32, height: H as f32, scale: SCALE, sidebar: 0.0, tabs: 2, fullscreen: false, rows: &[], scroll: 0.0 });
+    let c = layout.content;
+    let green = |p: Rgb| p.1 > 150 && p.1 > p.0.saturating_add(30);
+    let mut counts = Vec::new();
+    for on in [false, true] {
+        let link: &[(u16, u16, u16)] = if on { &[(0, 4, 21)] } else { &[] };
+        let pane = Pane { id: 1, area: c, frame: &text, selected: None, marks: &[], focused: false, preedit: "", banner: None, link, scroll: on.then_some((0.5, 0.25)) };
+        let tabs = [TabLabel { title: "a".into(), agent: None, attention: false }, TabLabel { title: "b".into(), agent: None, attention: on }];
+        let scene = Scene { layout: &layout, panes: std::slice::from_ref(&pane), tabs: &tabs, active_tab: 0, highlight: layout.tabs[0], hover: Hover::default(), sidebar: SideView { filter: Filter::All, query: "", searching: false, pulse: 0.0 }, palette: None, fade: 0.0 };
+        let image = gpu.draw(&scene, if on { "uso" } else { "uso_sin" });
+        let (_, ch) = gpu.renderer.cell_size();
+        let margin = gpu.renderer.margin();
+        let under = Rect { x: c.x + margin, y: c.y + margin + ch - 6.0, w: 400.0, h: 6.0 };
+        let thumb = gpu.renderer.scroll_thumb(c, (0.5, 0.25));
+        assert!(thumb.y > c.y && thumb.y + thumb.h < c.y + c.h && thumb.x + thumb.w < c.x + c.w);
+        counts.push([
+            image.count(under, green),
+            image.count(thumb, |p| p.0 > 30),
+            image.count(layout.tabs[1], green),
+        ]);
+    }
+    for i in 0..3 {
+        assert!(counts[1][i] > counts[0][i] + 20, "señal {i}: {counts:?}");
+    }
 }
 
 /// Escena con datos de ejemplo para la imagen del README (solo con `INEXOTTY_PNG_DIR`).
@@ -209,13 +239,13 @@ fn captura_de_ejemplo() {
     let c = layout.content;
     let half = (c.w / 2.0).floor();
     let panes = [
-        Pane { id: 1, area: Rect { w: half, ..c }, frame: &left, selected: None, marks: &[], focused: true, preedit: "", banner: None },
-        Pane { id: 2, area: Rect { x: c.x + half + 2.0, w: c.w - half - 2.0, ..c }, frame: &right, selected: None, marks: &[], focused: false, preedit: "", banner: None },
+        Pane { id: 1, area: Rect { w: half, ..c }, frame: &left, selected: None, marks: &[], focused: true, preedit: "", banner: None, link: &[], scroll: None },
+        Pane { id: 2, area: Rect { x: c.x + half + 2.0, w: c.w - half - 2.0, ..c }, frame: &right, selected: None, marks: &[], focused: false, preedit: "", banner: None, link: &[], scroll: None },
     ];
     let tabs = [
-        TabLabel { title: "pruebas".into(), agent: Some(Agent::Claude) },
-        TabLabel { title: "documentación".into(), agent: Some(Agent::Codex) },
-        TabLabel { title: "zsh".into(), agent: None },
+        TabLabel { title: "pruebas".into(), agent: Some(Agent::Claude), attention: false },
+        TabLabel { title: "documentación".into(), agent: Some(Agent::Codex), attention: false },
+        TabLabel { title: "zsh".into(), agent: None, attention: false },
     ];
     let side = SideView { filter: Filter::All, query: "", searching: false, pulse: 0.3 };
     let scene = Scene { layout: &layout, panes: &panes, tabs: &tabs, active_tab: 0, highlight: layout.tabs[0], hover: Hover::default(), sidebar: side, palette: None, fade: 0.0 };

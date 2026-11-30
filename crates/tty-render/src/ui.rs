@@ -14,6 +14,8 @@ use crate::{GridRenderer, Label, Layer};
 pub struct TabLabel {
     pub title: String,
     pub agent: Option<Agent>,
+    /// Algún panel de la pestaña pide atención.
+    pub attention: bool,
 }
 
 pub struct SideView<'a> {
@@ -226,6 +228,7 @@ impl GridRenderer {
         let (status, color) = match entry.state {
             Some(State::Working) => ("Trabajando", GREEN),
             Some(State::Waiting) => ("Esperando", AMBER),
+            Some(State::Attention) => ("Necesita atención", self.theme.cursor),
             None => ("Shell", t.faint),
         };
         let mut text_x = x;
@@ -279,6 +282,12 @@ impl GridRenderer {
                 let icon = Rect { x, y: r.y + (r.h - side) / 2.0, w: side, h: side };
                 self.badge(Some(agent), icon, 9.5, clip, layer);
                 x += side + self.pt(7.0);
+            }
+            if tab.attention && r.w > self.pt(40.0) {
+                let d = self.pt(6.0);
+                let dot = Rect { x, y: r.y + (r.h - d) / 2.0, w: d, h: d };
+                layer.shapes.push(self.fill(dot, self.theme.cursor, 1.0, d / 2.0));
+                x += d + self.pt(6.0);
             }
             let close = layout.close_button(i).filter(|_| over > 0.01);
             let end = close.map_or(r.x + r.w - pad, |c| c.x - self.pt(4.0));
