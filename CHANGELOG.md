@@ -1,5 +1,22 @@
 # Historial de iNexoTTY
 
+## v0.11 — 2026-11-30
+
+**Añadido** (macOS)
+
+- **Panel de uso** de Claude Code y Codex a partir de sus registros locales: tokens de 24 horas y 7 días, modelos y cuota de Codex.
+- **Campana de Claude Code** en las sesiones abiertas desde iNexoTTY (`agent_bell`).
+
+**Límites conocidos**
+
+- El consumo es el que cada agente anota en este Mac; no incluye otros equipos ni la cuota de Claude. Antigravity y Gemini no aparecen.
+- El estado «Trabajando / Esperando» sigue siendo una estimación.
+- La campana de los agentes no se ha comprobado con una sesión real.
+
+**Archivos y pruebas**
+
+- `crates/tty-core/src/{usage,agents,palette}.rs`, `tty-app`. 81 pruebas en macOS; el panel se calculó sobre registros reales en 237 ms.
+
 ## v0.10 — 2026-11-30
 
 **Añadido** (macOS)

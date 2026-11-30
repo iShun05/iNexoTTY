@@ -13,3 +13,4 @@ pub mod search;
 pub mod selection;
 pub mod session;
 pub mod signals;
+pub mod usage;

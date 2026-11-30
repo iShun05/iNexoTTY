@@ -3,7 +3,7 @@
 <p align="center">Terminal nativa, rápida y modular, escrita en Rust, con libghostty-vt y dibujo por GPU.</p>
 <p align="center">[iNexo](https://github.com/iShun05/Nexo) · **iNexoTTY** · [iRelevo](https://github.com/iShun05/iRelevo)</p>
 <p align="center"><img src="docs/captura.png" width="900" alt="iNexoTTY con datos de ejemplo"></p>
-**Versión actual:** v0.10 · **Plataforma publicada:** macOS 13 o posterior, Apple Silicon (probada en macOS 27.2.1). Linux y Windows llegan en la fase 2.
+**Versión actual:** v0.11 · **Plataforma publicada:** macOS 13 o posterior, Apple Silicon (probada en macOS 27.2.1). Linux y Windows llegan en la fase 2.
 
 ## Descargar e instalar
 1. Descarga [iNexoTTY.zip](https://github.com/iShun05/iNexoTTY/releases/latest/download/iNexoTTY.zip).
@@ -31,6 +31,10 @@
 - Aviso antes de pegar varias líneas en programas sin pegado delimitado.
 - Configuración TOML con recarga al guardar.
 
+## Agentes
+- **Avisos.** Si abres Claude Code desde la barra o la paleta, toca la campana al terminar o pedir permiso (solo en esa sesión; tus ajustes no cambian; `agent_bell = false` lo desactiva). Si lo abres escribiendo `claude`, puedes activarlo con `"preferredNotifChannel": "terminal_bell"` en sus ajustes. Codex ya toca la campana por defecto cuando su panel no tiene el foco.
+- **Uso** (paleta → «Uso de agentes»): tokens de las últimas 24 horas y 7 días por agente y modelo, y la cuota que informa Codex. Se calcula en tu Mac a partir de los registros de `~/.claude/projects` y `~/.codex/sessions`; solo se leen fechas, modelos y contadores, nunca las conversaciones, y nada sale del equipo.
+
 | Atajo | Acción |
 |---|---|
 | ⇧⌘P | paleta de órdenes |
@@ -51,7 +55,7 @@
 Versión y contacto: menú **iNexoTTY → Acerca de iNexoTTY**.
 
 ## Configuración
-Archivo `~/.config/inexotty/config.toml` (⌘, lo crea). Opciones: `scrollback`, `option_as_alt`, `confirm_multiline_paste`, `animations`, `restore_session`, `shell`, `[font] family, size` y `[theme] name, background, foreground, cursor, selection, palette`.
+Archivo `~/.config/inexotty/config.toml` (⌘, lo crea). Opciones: `scrollback`, `option_as_alt`, `confirm_multiline_paste`, `animations`, `restore_session`, `agent_bell`, `shell`, `[font] family, size` y `[theme] name, background, foreground, cursor, selection, palette`.
 
 Temas incluidos: `inexo`, `gris`, `polar`, `ambar` y `contraste`. La paleta («Cambiar de tema») los prueba sin guardarlos; para fijar uno, escribe `name` en `[theme]`.
 
@@ -93,7 +97,8 @@ Con `INEXOTTY_SIGN_IDENTITY` se firma con tu certificado; sin ella, de forma loc
 ## Versiones y código fuente
 | Versión | Fecha | Cambios | Código |
 |---|---|---|---|
-| [`v0.10`](https://github.com/iShun05/iNexoTTY/releases/tag/v0.10) **(actual)** | 2026-11-30 | Enlaces, arrastrar archivos, paneles redimensionables, pestañas, sesión y avisos | [Ver código](https://github.com/iShun05/iNexoTTY/tree/v0.10) · [ZIP](https://github.com/iShun05/iNexoTTY/archive/refs/tags/v0.10.zip) |
+| [`v0.11`](https://github.com/iShun05/iNexoTTY/releases/tag/v0.11) **(actual)** | 2026-11-30 | Avisos de agentes y panel de uso | [Ver código](https://github.com/iShun05/iNexoTTY/tree/v0.11) · [ZIP](https://github.com/iShun05/iNexoTTY/archive/refs/tags/v0.11.zip) |
+| [`v0.10`](https://github.com/iShun05/iNexoTTY/releases/tag/v0.10) | 2026-11-30 | Enlaces, arrastrar archivos, paneles redimensionables, pestañas, sesión y avisos | [Ver código](https://github.com/iShun05/iNexoTTY/tree/v0.10) · [ZIP](https://github.com/iShun05/iNexoTTY/archive/refs/tags/v0.10.zip) |
 | [`v0.9`](https://github.com/iShun05/iNexoTTY/releases/tag/v0.9) | 2026-11-30 | Código abierto (MIT) e imágenes | [Ver código](https://github.com/iShun05/iNexoTTY/tree/v0.9) · [ZIP](https://github.com/iShun05/iNexoTTY/archive/refs/tags/v0.9.zip) |
 | [`v0.8`](https://github.com/iShun05/iNexoTTY/releases/tag/v0.8) | 2026-11-30 | Icono nuevo en matriz de puntos | [Ver código](https://github.com/iShun05/iNexoTTY/tree/v0.8) · [ZIP](https://github.com/iShun05/iNexoTTY/archive/refs/tags/v0.8.zip) |
 | [`v0.7`](https://github.com/iShun05/iNexoTTY/releases/tag/v0.7) | 2026-11-30 | Rediseño de la interfaz y animaciones | [Ver código](https://github.com/iShun05/iNexoTTY/tree/v0.7) · [ZIP](https://github.com/iShun05/iNexoTTY/archive/refs/tags/v0.7.zip) |

@@ -31,10 +31,11 @@ pub enum Action {
     RenameTab,
     MoveTabLeft,
     MoveTabRight,
+    ShowUsage,
 }
 
 /// Orden, nombre visible y atajo de macOS.
-pub const ACTIONS: [(Action, &str, &str); 29] = [
+pub const ACTIONS: [(Action, &str, &str); 30] = [
     (Action::NewTab, "Nueva pestaña", "⌘T"),
     (Action::SplitRight, "Dividir a la derecha", "⌘D"),
     (Action::SplitDown, "Dividir abajo", "⇧⌘D"),
@@ -64,6 +65,7 @@ pub const ACTIONS: [(Action, &str, &str); 29] = [
     (Action::RenameTab, "Renombrar pestaña", ""),
     (Action::MoveTabLeft, "Mover pestaña a la izquierda", ""),
     (Action::MoveTabRight, "Mover pestaña a la derecha", ""),
+    (Action::ShowUsage, "Uso de agentes (tokens y cuota)", ""),
 ];
 
 /// Minúsculas sin tildes, para que «pestana» encuentre «Pestaña».
@@ -145,7 +147,7 @@ mod tests {
     fn seleccion_circular_y_reinicio() {
         let mut p = Palette::default();
         p.step(-1);
-        assert_eq!(p.chosen(), Some(Action::MoveTabRight));
+        assert_eq!(p.chosen(), Some(Action::ShowUsage));
         p.edit(|q| q.push('c'));
         assert_eq!(p.selected, 0);
     }

@@ -23,6 +23,7 @@ use tty_core::{
     search::columns_in_row,
     selection::{Point, Selector},
     session::{Session, Status},
+    usage,
 };
 use tty_pty::Command;
 use tty_render::{Fonts, GridRenderer, Hover, Scene, SideView, TabLabel};
@@ -67,6 +68,8 @@ pub enum Event {
     Session(PaneId),
     /// El archivo de configuración cambió.
     Config,
+    /// Terminó la lectura de los registros de uso.
+    Usage(Vec<(String, String)>),
 }
 
 struct Gpu {
@@ -204,6 +207,8 @@ pub struct App {
     session_path: Option<PathBuf>,
     saved: Option<Saved>,
     save_at: Option<Instant>,
+    /// Panel de uso abierto; sin filas mientras se leen los registros.
+    usage: Option<Vec<(String, String)>>,
 }
 
 impl App {
@@ -272,6 +277,7 @@ impl App {
                 .filter(|_| std::env::var_os("INEXOTTY_BENCH").is_none()),
             saved: None,
             save_at: None,
+            usage: None,
         }
     }
 
@@ -535,6 +541,21 @@ impl App {
         {
             self.redraw();
         }
+    }
+
+    /// Abre el panel de uso y lee los registros sin detener la interfaz.
+    fn show_usage(&mut self) {
+        self.usage = Some(Vec::new());
+        self.motion.palette = Tween::still(0.0);
+        let duration = self.duration(PALETTE_TIME);
+        self.motion.palette.go(1.0, duration, Instant::now());
+        let (proxy, home) = (self.proxy.clone(), self.home.clone());
+        std::thread::spawn(move || {
+            let now = std::time::SystemTime::now();
+            let report = usage::collect(&home, now);
+            let _ = proxy.send_event(Event::Usage(usage::rows(&report, now)));
+        });
+        self.redraw();
     }
 
     fn start_rename(&mut self, index: usize) {
@@ -897,7 +918,7 @@ impl App {
         if self.workspace.focused() != before
             && let Some(pane) = self.focused_pane()
         {
-            pane.session.input(format!("{}\r", agent.command()).into_bytes());
+            pane.session.input(format!("{}\r", agent.launch_line(self.config.agent_bell)).into_bytes());
             self.poll_soon();
         }
     }
@@ -1088,6 +1109,7 @@ impl App {
             Action::NewAntigravity => self.launch(Agent::Antigravity),
             Action::NewGemini => self.launch(Agent::Gemini),
             Action::NewOpenCode => self.launch(Agent::OpenCode),
+            Action::ShowUsage => self.show_usage(),
             Action::RenameTab => self.start_rename(self.workspace.active),
             Action::MoveTabLeft | Action::MoveTabRight => {
                 let from = self.workspace.active;
@@ -1318,6 +1340,14 @@ impl App {
             self.redraw();
             return;
         }
+        if self.usage.is_some() {
+            // Cualquier tecla que no sea un modificador cierra el panel.
+            if !matches!(event.logical_key, WKey::Named(NamedKey::Shift | NamedKey::Control | NamedKey::Alt | NamedKey::Super)) {
+                self.usage = None;
+                self.redraw();
+            }
+            return;
+        }
         if self.palette.is_some() {
             self.palette_key(event_loop, &event);
             return;
@@ -1542,7 +1572,7 @@ impl App {
             if self.rename.is_some() {
                 self.finish_rename(true);
             }
-            if self.palette.take().is_some() {
+            if self.usage.take().is_some() | self.palette.take().is_some() {
                 self.redraw();
                 return;
             }
@@ -1767,7 +1797,11 @@ impl App {
             .filter(|t| !t.is_empty())
             .unwrap_or_else(|| "iNexoTTY".into());
         let matches = self.palette.as_ref().map(|p| p.matches()).unwrap_or_default();
-        let items: Vec<(&str, &str)> = matches.iter().map(|m| (m.1, m.2)).collect();
+        let items: Vec<(&str, &str)> = match &self.usage {
+            Some(rows) if rows.is_empty() => vec![("Leyendo los registros…", "")],
+            Some(rows) => rows.iter().map(|r| (r.0.as_str(), r.1.as_str())).collect(),
+            None => matches.iter().map(|m| (m.1, m.2)).collect(),
+        };
         let now = Instant::now();
         let progress = self.motion.sidebar.value(now);
         let side_rows = if progress > 0.0 { self.side_rows() } else { Vec::new() };
@@ -1851,7 +1885,7 @@ impl App {
                     frame: &pane.frame,
                     selected: Some(selected),
                     marks,
-                    focused: self.focused && has_focus && self.palette.is_none(),
+                    focused: self.focused && has_focus && self.palette.is_none() && self.usage.is_none(),
                     preedit: if has_focus && self.palette.is_none() { &self.preedit } else { "" },
                     banner: banner.as_deref(),
                     link: self.link.as_ref().filter(|l| l.0 == *id).map_or(empty, |l| &l.1.cells),
@@ -1872,12 +1906,20 @@ impl App {
                 searching: self.side_searching,
                 pulse,
             },
-            palette: self.palette.as_ref().map(|p| tty_render::Palette {
-                query: &p.query,
-                items: &items,
-                selected: p.selected,
-                progress: palette_progress,
-            }),
+            palette: match (&self.usage, &self.palette) {
+                (Some(_), _) => Some(tty_render::Palette {
+                    query: "Uso de agentes en este Mac",
+                    items: &items,
+                    selected: usize::MAX,
+                    progress: palette_progress,
+                }),
+                (None, palette) => palette.as_ref().map(|p| tty_render::Palette {
+                    query: &p.query,
+                    items: &items,
+                    selected: p.selected,
+                    progress: palette_progress,
+                }),
+            },
             fade,
         };
         let view = texture.texture.create_view(&Default::default());
@@ -1972,6 +2014,13 @@ impl ApplicationHandler<Event> for App {
         match event {
             Event::Session(id) => self.session_changed(event_loop, id),
             Event::Config => self.reload_config(),
+            Event::Usage(rows) => {
+                // Si ya se cerró el panel, el resultado se descarta.
+                if self.usage.is_some() {
+                    self.usage = Some(rows);
+                    self.redraw();
+                }
+            }
         }
     }
 

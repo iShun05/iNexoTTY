@@ -41,6 +41,16 @@ impl Agent {
         }
     }
 
+    /// Línea que se escribe en la shell. Con `bell`, Claude Code toca la campana al
+    /// terminar o pedir permiso: solo en esa sesión, sin cambiar sus ajustes. Los
+    /// demás usan su propio comportamiento (Codex ya toca la campana por defecto).
+    pub fn launch_line(self, bell: bool) -> String {
+        match self {
+            Self::Claude if bell => format!("{} --settings '{{\"preferredNotifChannel\":\"terminal_bell\"}}'", self.command()),
+            _ => self.command().to_owned(),
+        }
+    }
+
     /// Monograma propio (no son los logotipos de cada producto).
     pub fn monogram(self) -> char {
         match self {
@@ -221,6 +231,13 @@ mod tests {
 
     fn argv(parts: &[&str]) -> Vec<String> {
         parts.iter().map(|p| (*p).to_owned()).collect()
+    }
+
+    #[test]
+    fn orden_de_lanzamiento() {
+        assert_eq!(Agent::Claude.launch_line(true), r#"claude --settings '{"preferredNotifChannel":"terminal_bell"}'"#);
+        assert_eq!(Agent::Claude.launch_line(false), "claude");
+        assert_eq!(Agent::Codex.launch_line(true), "codex");
     }
 
     #[test]

@@ -336,7 +336,8 @@ impl GridRenderer {
         let head = self.pt(48.0);
         let room = ((window.h * 0.72 - head) / row).floor().max(1.0) as usize;
         let visible = room.min(10);
-        let first = palette.selected.saturating_sub(visible - 1);
+        // Una lista sin selección (índice fuera de rango) empieza arriba.
+        let first = if palette.selected < palette.items.len() { palette.selected.saturating_sub(visible - 1) } else { 0 };
         let shown = palette.items.len().saturating_sub(first).min(visible);
         let height = head + row * shown.max(1) as f32 + self.pt(12.0);
         // Entra desde un poco más arriba.

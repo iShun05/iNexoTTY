@@ -157,6 +157,8 @@ pub struct Config {
     pub shell: Vec<String>,
     /// Al abrir, recuperar pestañas, divisiones y carpetas de la última vez.
     pub restore_session: bool,
+    /// Los agentes abiertos desde iNexoTTY tocan la campana cuando necesitan atención.
+    pub agent_bell: bool,
 }
 
 impl Default for Config {
@@ -170,6 +172,7 @@ impl Default for Config {
             animations: true,
             shell: Vec::new(),
             restore_session: true,
+            agent_bell: true,
         }
     }
 }
@@ -183,6 +186,7 @@ pub const TEMPLATE: &str = r##"# Configuración de iNexoTTY. Se aplica al guarda
 # confirm_multiline_paste = true
 # animations = true
 # restore_session = true              # recupera pestañas y carpetas al abrir
+# agent_bell = true                   # Claude Code avisa con la campana si se abre desde aquí
 # shell = ["/bin/zsh", "-l"]          # solo en ventanas nuevas
 
 [font]
