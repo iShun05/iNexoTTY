@@ -12,7 +12,10 @@ use glyphon::{
 use rects::{Instance, Rects};
 use std::collections::HashMap;
 use tty_config::{Font, Rgb, Theme};
-use tty_core::layout::{PaneId, Rect};
+use tty_core::{
+    agents::{Agent, Entry, Filter, Row as SideRow, State},
+    layout::{PaneId, Rect},
+};
 use tty_vt::{Cell, Color, Frame, Row};
 
 pub use glyphon::FontSystem as Fonts;
@@ -46,13 +49,29 @@ pub struct Palette<'a> {
     pub selected: usize,
 }
 
+pub struct TabLabel {
+    pub title: String,
+    pub agent: Option<Agent>,
+}
+
+/// Barra lateral de sesiones.
+pub struct Sidebar<'a> {
+    pub rows: &'a [SideRow],
+    pub filter: Filter,
+    pub query: &'a str,
+    pub searching: bool,
+    /// Líneas desplazadas.
+    pub scroll: usize,
+}
+
 /// Todo lo que se ve en la ventana.
 pub struct Scene<'a> {
     pub panes: &'a [Pane<'a>],
     /// Títulos de pestañas; vacío si solo hay una.
-    pub tabs: &'a [String],
+    pub tabs: &'a [TabLabel],
     pub active_tab: usize,
     pub palette: Option<Palette<'a>>,
+    pub sidebar: Option<Sidebar<'a>>,
 }
 
 /// Texto con un mismo color, peso e inclinación.
@@ -204,6 +223,14 @@ impl GridRenderer {
         (self.cell.1 + self.margin() * 1.5).round()
     }
 
+    pub fn sidebar_width(&self) -> f32 {
+        (self.cell.0 * 30.0 + self.margin() * 2.0).round()
+    }
+
+    pub fn sidebar_line_height(&self) -> f32 {
+        (self.cell.1 * 1.25).round()
+    }
+
     /// Índice de la pestaña bajo la coordenada horizontal.
     pub fn tab_at(x: f32, width: f32, count: usize) -> usize {
         ((x / width.max(1.0) * count as f32) as usize).min(count.saturating_sub(1))
@@ -347,6 +374,99 @@ impl GridRenderer {
         (x, y, clip, self.compose(&[(text.to_owned(), look)], false))
     }
 
+    /// Cuadro de color con el monograma del agente.
+    fn badge(&mut self, size: (u32, u32), agent: Agent, [x, y]: [f32; 2], clip: Rect, quads: &mut Vec<Instance>, labels: &mut Vec<Label>) -> f32 {
+        let (cw, ch) = self.cell;
+        let side = (cw * 2.0).round();
+        let (r, g, b) = agent.color();
+        quads.push(self.rect(size, [x, y, side, ch], Rgb(r, g, b), 1.0));
+        labels.push(self.label(&agent.monogram().to_string(), Rgb(0, 0, 0), x + cw / 2.0, y, clip));
+        side + cw
+    }
+
+    fn sidebar_draw(&mut self, size: (u32, u32), side: &Sidebar<'_>, quads: &mut Vec<Instance>, labels: &mut Vec<Label>) {
+        const DIM: Rgb = Rgb(0x8a, 0x8a, 0x8a);
+        let (cw, ch) = self.cell;
+        let margin = self.margin();
+        let width = self.sidebar_width();
+        let line = self.sidebar_line_height();
+        let height = size.1 as f32;
+        let clip = Rect { x: 0.0, y: 0.0, w: width - margin, h: height };
+        quads.push(self.rect(size, [0.0, 0.0, width, height], Rgb(0x0c, 0x0c, 0x0c), 1.0));
+        quads.push(self.rect(size, [width - self.scale.max(1.0), 0.0, self.scale.max(1.0), height], Rgb(0x2a, 0x2a, 0x2a), 1.0));
+        let mut top = -(side.scroll as f32) * line;
+        for row in side.rows {
+            let row_height = line * row.lines() as f32;
+            let (y, text_y) = (top, top + (line - ch) / 2.0);
+            top += row_height;
+            if y + row_height <= 0.0 || y >= height {
+                continue;
+            }
+            match row {
+                SideRow::Filters(counts) => {
+                    let each = (width - 2.0 * margin) / 3.0;
+                    for (i, (filter, name)) in Filter::ALL.into_iter().zip(["Todas", "Espera", "Activas"]).enumerate() {
+                        let x = margin + i as f32 * each;
+                        let active = filter == side.filter;
+                        if active {
+                            quads.push(self.rect(size, [x, y + 2.0, each, line - 4.0], Rgb(0x26, 0x26, 0x26), 1.0));
+                        }
+                        let color = if active { self.theme.foreground } else { DIM };
+                        let segment = Rect { x, y: 0.0, w: each, h: height };
+                        labels.push(self.label(&format!("{name} {}", counts[i]), color, x + cw / 2.0, text_y, segment));
+                    }
+                }
+                SideRow::Search => {
+                    let fill = if side.searching { Rgb(0x22, 0x22, 0x22) } else { Rgb(0x16, 0x16, 0x16) };
+                    quads.push(self.rect(size, [margin, y + 2.0, width - 2.0 * margin, line - 4.0], fill, 1.0));
+                    let (text, color) = if side.searching {
+                        (format!("{}▏", side.query), self.theme.foreground)
+                    } else if side.query.is_empty() {
+                        ("Buscar sesiones".to_owned(), DIM)
+                    } else {
+                        (side.query.to_owned(), self.theme.foreground)
+                    };
+                    labels.push(self.label(&text, color, margin + cw, text_y, clip));
+                }
+                SideRow::Project(name) => labels.push(self.label(name, DIM, margin, text_y, clip)),
+                SideRow::Session(entry) => self.sidebar_entry(size, entry, y, clip, quads, labels),
+                SideRow::Empty => labels.push(self.label("Sin sesiones", DIM, margin + cw, text_y, clip)),
+                SideRow::NewSession => labels.push(self.label("Nueva sesión", DIM, margin, text_y, clip)),
+                SideRow::Launch(agent) => {
+                    let used = self.badge(size, *agent, [margin + cw, text_y], clip, quads, labels);
+                    labels.push(self.label(agent.name(), self.theme.foreground, margin + cw + used, text_y, clip));
+                }
+            }
+        }
+    }
+
+    fn sidebar_entry(&mut self, size: (u32, u32), entry: &Entry, y: f32, clip: Rect, quads: &mut Vec<Instance>, labels: &mut Vec<Label>) {
+        let (cw, ch) = self.cell;
+        let margin = self.margin();
+        let line = self.sidebar_line_height();
+        let first = y + (line - ch) / 2.0;
+        if entry.focused {
+            quads.push(self.rect(size, [0.0, y, self.sidebar_width() - margin / 2.0, 2.0 * line], Rgb(0x1e, 0x1e, 0x1e), 1.0));
+            quads.push(self.rect(size, [0.0, y, 2.0 * self.scale, 2.0 * line], self.theme.cursor, 1.0));
+        }
+        let x = margin + cw;
+        let used = match entry.agent {
+            Some(agent) => self.badge(size, agent, [x, first], clip, quads, labels),
+            None => {
+                labels.push(self.label("›_", Rgb(0x8a, 0x8a, 0x8a), x, first, clip));
+                3.0 * cw
+            }
+        };
+        labels.push(self.label(&entry.title, self.theme.foreground, x + used, first, clip));
+        let (status, color) = match entry.state {
+            Some(State::Working) => ("Trabajando", self.theme.palette[10]),
+            Some(State::Waiting) => ("Esperando", self.theme.palette[11]),
+            None => ("Shell", Rgb(0x70, 0x70, 0x70)),
+        };
+        let text = if entry.since.is_empty() { status.to_owned() } else { format!("{status} · {}", entry.since) };
+        labels.push(self.label(&text, color, x + used, first + line * 0.9, clip));
+    }
+
     /// Fondos, subrayados, selección y cursor de un panel.
     fn pane_quads(&self, size: (u32, u32), pane: &Pane<'_>, below: &mut Vec<Instance>, above: &mut Vec<Instance>) {
         let (cw, ch) = self.cell;
@@ -459,21 +579,34 @@ impl GridRenderer {
             }
         }
 
+        if let Some(side) = &scene.sidebar {
+            self.sidebar_draw(size, side, &mut below, &mut labels);
+        }
+
         if scene.tabs.len() > 1 {
             let bar = self.tab_bar_height();
-            let each = width / scene.tabs.len() as f32;
-            below.push(self.rect(size, [0.0, 0.0, width, bar], Rgb(0x12, 0x12, 0x12), 1.0));
-            for (i, title) in scene.tabs.iter().enumerate() {
-                let x = i as f32 * each;
+            let left = if scene.sidebar.is_some() { self.sidebar_width() } else { 0.0 };
+            let each = (width - left) / scene.tabs.len() as f32;
+            below.push(self.rect(size, [left, 0.0, width - left, bar], Rgb(0x12, 0x12, 0x12), 1.0));
+            for (i, tab) in scene.tabs.iter().enumerate() {
+                let x = left + i as f32 * each;
                 let active = i == scene.active_tab;
                 if active {
                     below.push(self.rect(size, [x, 0.0, each, bar], Rgb(0x24, 0x24, 0x24), 1.0));
                     below.push(self.rect(size, [x, bar - 2.0 * self.scale, each, 2.0 * self.scale], self.theme.cursor, 1.0));
                 }
                 let color = if active { self.theme.foreground } else { Rgb(0x8a, 0x8a, 0x8a) };
-                let text = format!("{} {title}", i + 1);
                 let clip = Rect { x: x + margin, y: 0.0, w: (each - 2.0 * margin).max(0.0), h: bar };
-                labels.push(self.label(&text, color, x + margin, (bar - ch) / 2.0, clip));
+                let y = (bar - ch) / 2.0;
+                let number = format!("{} ", i + 1);
+                labels.push(self.label(&number, color, x + margin, y, clip));
+                let mut at = x + margin + cw * number.len() as f32;
+                if let Some(agent) = tab.agent
+                    && at + 2.0 * cw <= clip.x + clip.w
+                {
+                    at += self.badge(size, agent, [at, y], clip, &mut below, &mut labels);
+                }
+                labels.push(self.label(&tab.title, color, at, y, clip));
             }
         }
 
@@ -557,7 +690,12 @@ impl GridRenderer {
                 }
             }
         }
-        areas.extend(labels.iter().map(|(x, y, clip, buffer)| area(*x, *y, *clip, buffer, default_color)));
+        areas.extend(
+            labels
+                .iter()
+                .filter(|(x, y, _, _)| !hidden.is_some_and(|c| *x < c.x + c.w && *y + ch > c.y && *y < c.y + c.h && *x >= c.x - cw * 30.0))
+                .map(|(x, y, clip, buffer)| area(*x, *y, *clip, buffer, default_color)),
+        );
         self.text.prepare(device, queue, &mut self.fonts, &mut self.atlas, &self.viewport, areas, &mut self.swash)?;
         let areas = popup_labels.iter().map(|(x, y, clip, buffer)| area(*x, *y, *clip, buffer, default_color));
         self.overlay_text.prepare(device, queue, &mut self.fonts, &mut self.atlas, &self.viewport, areas, &mut self.swash)?;

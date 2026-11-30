@@ -1,5 +1,22 @@
 # Historial de iNexoTTY
 
+## v0.6 — 2026-11-30
+
+**Añadido** (macOS)
+
+- **Barra de sesiones** (⌘B) con filtros, búsqueda y sesiones agrupadas por proyecto.
+- **Detección de agentes** (Claude Code, Codex, Antigravity, Gemini, opencode) y monograma en pestañas.
+- **Nueva sesión** de cualquier agente instalado, desde la barra o la paleta.
+
+**Límites conocidos**
+
+- El estado «Trabajando / Esperando» se estima por la actividad y puede equivocarse.
+- Sin avisos cuando un agente espera.
+
+**Archivos y pruebas**
+
+- `crates/tty-core/src/agents.rs`, `tty-pty`, `tty-render`, `tty-app`. 60 pruebas en macOS; barra y Claude Code vistos en pantalla.
+
 ## v0.5 — 2026-11-30
 
 **Corregido** (macOS)

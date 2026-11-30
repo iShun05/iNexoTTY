@@ -11,6 +11,7 @@ use std::{
 
 use tty_config::{Config, THEMES, Theme};
 use tty_core::{
+    agents::{self, Agent, Entry, Filter, Row as SideRow, State as AgentState},
     environment::inherited_to_remove,
     input::{Key, MouseAction, MouseButton as Button, Mods, encode_key, encode_mouse, encode_paste, paste_needs_confirmation},
     layout::{Axis, Closed, Direction, PaneId, Rect, Workspace},
@@ -20,7 +21,7 @@ use tty_core::{
     session::{Session, Status},
 };
 use tty_pty::Command;
-use tty_render::{Fonts, GridRenderer, Scene};
+use tty_render::{Fonts, GridRenderer, Scene, Sidebar, TabLabel};
 use tty_vt::{Frame, MouseMode, Size};
 use tty_vt_ghostty::GhosttyEngine;
 use winit::{
@@ -41,6 +42,8 @@ const CONFIRM: Duration = Duration::from_secs(5);
 /// Tamaño mínimo de un panel que se quiere dividir.
 const MIN_SPLIT_COLS: u16 = 20;
 const MIN_SPLIT_ROWS: u16 = 6;
+/// Retraso entre comprobaciones del programa en primer plano de cada panel.
+const POLL: Duration = Duration::from_secs(1);
 
 #[derive(Debug)]
 pub enum Event {
@@ -71,6 +74,13 @@ struct PaneState {
     size: Size,
     area: Rect,
     selector: Selector,
+    agent: Option<Agent>,
+    agent_state: Option<AgentState>,
+    /// Desde cuándo está en el estado actual.
+    since: Instant,
+    last_input: Option<Instant>,
+    /// Nombre del proyecto, recalculado al cambiar de directorio.
+    project: String,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -99,6 +109,15 @@ pub struct App {
     search: Option<(PaneId, String)>,
     /// Tema elegido desde la paleta; se olvida al recargar la configuración.
     theme_choice: Option<usize>,
+    sidebar: bool,
+    filter: Filter,
+    side_query: String,
+    side_searching: bool,
+    side_scroll: usize,
+    installed: Vec<Agent>,
+    home: PathBuf,
+    /// Próxima comprobación de agentes; sin barra ni salida reciente no hay ninguna.
+    poll_at: Option<Instant>,
     modifiers: ModifiersState,
     focused: bool,
     preedit: String,
@@ -123,6 +142,8 @@ impl App {
             Some(Err(error)) => (Config::default(), Some(error)),
             None => (Config::default(), None),
         };
+        let home = std::env::var_os("HOME").map(PathBuf::from).unwrap_or_default();
+        let directories = agents::search_directories(&home, &std::env::var("PATH").unwrap_or_default());
         Self {
             started,
             bench: std::env::var_os("INEXOTTY_BENCH").is_some(),
@@ -139,6 +160,14 @@ impl App {
             palette: None,
             search: None,
             theme_choice: None,
+            sidebar: false,
+            filter: Filter::All,
+            side_query: String::new(),
+            side_searching: false,
+            side_scroll: 0,
+            installed: Agent::ALL.into_iter().filter(|a| a.installed(&directories)).collect(),
+            home,
+            poll_at: None,
             modifiers: ModifiersState::empty(),
             focused: true,
             preedit: String::new(),
@@ -252,12 +281,20 @@ impl App {
         }
     }
 
-    /// Zona de paneles: la ventana menos la barra de pestañas.
+    /// Ancho de la barra lateral; se oculta sola si la ventana es muy estrecha.
+    fn side_width(&self) -> f32 {
+        let Some(state) = &self.state else { return 0.0 };
+        let width = state.gpu.renderer.sidebar_width();
+        if self.sidebar && (state.window.inner_size().width as f32) > width * 1.6 { width } else { 0.0 }
+    }
+
+    /// Zona de paneles: la ventana menos las barras lateral y de pestañas.
     fn content_area(&self) -> Option<Rect> {
         let state = self.state.as_ref()?;
         let size = state.window.inner_size();
         let bar = if self.workspace.tabs.len() > 1 { state.gpu.renderer.tab_bar_height() } else { 0.0 };
-        Some(Rect { x: 0.0, y: bar, w: size.width as f32, h: (size.height as f32 - bar).max(1.0) })
+        let left = self.side_width();
+        Some(Rect { x: left, y: bar, w: (size.width as f32 - left).max(1.0), h: (size.height as f32 - bar).max(1.0) })
     }
 
     /// Coloca los paneles de la pestaña activa y ajusta sus rejillas.
@@ -330,6 +367,11 @@ impl App {
             size,
             area: Rect::default(),
             selector: Selector::default(),
+            agent: None,
+            agent_state: None,
+            since: Instant::now(),
+            last_input: None,
+            project: agents::project_name(&self.home, &self.home),
         };
         self.panes.insert(id, pane);
         Ok(())
@@ -414,6 +456,152 @@ impl App {
         }
     }
 
+    /// Actualiza qué agente hay en cada panel y su estado. Devuelve si algo cambió.
+    fn poll_agents(&mut self) -> bool {
+        let now = Instant::now();
+        let mut changed = false;
+        for pane in self.panes.values_mut() {
+            let agent = pane.session.foreground().and_then(|argv| Agent::detect(&argv));
+            pane.status.last_output = pane.session.status().last_output;
+            let state = agent.map(|_| agents::classify(now, pane.status.last_output, pane.last_input));
+            if agent != pane.agent || state != pane.agent_state {
+                pane.agent = agent;
+                pane.agent_state = state;
+                pane.since = now;
+                changed = true;
+            }
+        }
+        changed
+    }
+
+    /// Hay motivo para volver a mirar: barra visible o un agente que aún trabaja.
+    fn needs_poll(&self) -> bool {
+        self.side_width() > 0.0 || self.panes.values().any(|p| p.agent_state == Some(AgentState::Working))
+    }
+
+    fn poll_soon(&mut self) {
+        self.poll_at.get_or_insert_with(|| Instant::now() + POLL);
+    }
+
+    fn title_of(pane: &PaneState) -> String {
+        pane.status
+            .title
+            .clone()
+            .filter(|t| !t.is_empty())
+            .or_else(|| pane.agent.map(|a| a.name().to_owned()))
+            .or_else(|| pane.status.cwd.as_ref()?.file_name().map(|n| n.to_string_lossy().into_owned()))
+            .unwrap_or_else(|| "shell".into())
+    }
+
+    fn side_rows(&self) -> Vec<SideRow> {
+        let focused = self.workspace.focused();
+        let entries: Vec<Entry> = self
+            .workspace
+            .tabs
+            .iter()
+            .flat_map(|tab| tab.panes())
+            .filter_map(|id| {
+                let pane = self.panes.get(&id)?;
+                Some(Entry {
+                    pane: id,
+                    project: pane.project.clone(),
+                    title: Self::title_of(pane),
+                    agent: pane.agent,
+                    state: pane.agent_state,
+                    since: pane.agent.map(|_| agents::ago(pane.since.elapsed())).unwrap_or_default(),
+                    focused: Some(id) == focused,
+                })
+            })
+            .collect();
+        agents::sidebar_rows(&entries, self.filter, &self.side_query, &self.installed)
+    }
+
+    fn toggle_sidebar(&mut self) {
+        self.sidebar = !self.sidebar;
+        self.side_searching = false;
+        self.side_scroll = 0;
+        if self.sidebar {
+            self.poll_agents();
+            self.poll_soon();
+        } else {
+            self.side_query.clear();
+            self.filter = Filter::All;
+        }
+        self.relayout();
+    }
+
+    /// Abre una pestaña y escribe en su shell la orden del agente.
+    fn launch(&mut self, agent: Agent) {
+        let before = self.workspace.focused();
+        self.open(None);
+        if self.workspace.focused() != before
+            && let Some(pane) = self.focused_pane()
+        {
+            pane.session.input(format!("{}\r", agent.command()).into_bytes());
+            self.poll_soon();
+        }
+    }
+
+    /// Cambia a la pestaña del panel y le da el foco.
+    fn go_to(&mut self, id: PaneId) {
+        self.refocus(|w, _| {
+            if let Some(index) = w.tabs.iter().position(|t| t.panes().contains(&id)) {
+                w.select_tab(index);
+                w.focus(id);
+            }
+        });
+    }
+
+    fn sidebar_click(&mut self, position: PhysicalPosition<f64>) {
+        let Some(state) = &self.state else { return };
+        let line = (position.y as f32 / state.gpu.renderer.sidebar_line_height()).max(0.0) as usize + self.side_scroll;
+        let (margin, width) = (state.gpu.renderer.margin(), state.gpu.renderer.sidebar_width());
+        let rows = self.side_rows();
+        let row = agents::row_at(&rows, line).cloned();
+        self.side_searching = matches!(row, Some(SideRow::Search));
+        match row {
+            Some(SideRow::Filters(_)) => {
+                let each = (width - 2.0 * margin) / 3.0;
+                let index = ((position.x as f32 - margin) / each).clamp(0.0, 2.0) as usize;
+                self.filter = Filter::ALL[index];
+                self.side_scroll = 0;
+            }
+            Some(SideRow::Session(entry)) => self.go_to(entry.pane),
+            Some(SideRow::Launch(agent)) => self.launch(agent),
+            _ => {}
+        }
+        self.redraw();
+    }
+
+    fn sidebar_key(&mut self, event: &KeyEvent) {
+        match &event.logical_key {
+            WKey::Named(NamedKey::Escape) => {
+                self.side_query.clear();
+                self.side_searching = false;
+            }
+            WKey::Named(NamedKey::Enter) => {
+                self.side_searching = false;
+                let first = self.side_rows().into_iter().find_map(|r| match r {
+                    SideRow::Session(e) => Some(e.pane),
+                    _ => None,
+                });
+                if let Some(id) = first {
+                    self.go_to(id);
+                }
+            }
+            WKey::Named(NamedKey::Backspace) => {
+                self.side_query.pop();
+            }
+            _ => {
+                if let Some(text) = &event.text {
+                    self.side_query.extend(text.chars().filter(|c| !c.is_control()));
+                }
+            }
+        }
+        self.side_scroll = 0;
+        self.redraw();
+    }
+
     fn report_focus_change(&mut self) {
         self.close_search();
         self.preedit.clear();
@@ -487,6 +675,12 @@ impl App {
                     pane.session.jump_to_prompt(action == Action::PreviousPrompt);
                 }
             }
+            Action::ToggleSidebar => self.toggle_sidebar(),
+            Action::NewClaude => self.launch(Agent::Claude),
+            Action::NewCodex => self.launch(Agent::Codex),
+            Action::NewAntigravity => self.launch(Agent::Antigravity),
+            Action::NewGemini => self.launch(Agent::Gemini),
+            Action::NewOpenCode => self.launch(Agent::OpenCode),
             Action::NextTheme => {
                 let current = THEMES.iter().position(|&n| n == self.theme().name).unwrap_or(0);
                 self.theme_choice = Some((current + 1) % THEMES.len());
@@ -558,6 +752,7 @@ impl App {
             pane.session.scroll_to_bottom();
         }
         pane.session.input(bytes);
+        pane.last_input = Some(Instant::now());
         if pane.selector.clear() || had_paste || had_close {
             self.redraw();
         }
@@ -633,6 +828,7 @@ impl App {
         }
         Some(match keys::character(&event.key_without_modifiers()).map(|c| c.to_ascii_lowercase()) {
             Some('f') => Some(Action::Search),
+            Some('b') => Some(Action::ToggleSidebar),
             Some('t') => Some(Action::NewTab),
             Some('d') if shift => Some(Action::SplitDown),
             Some('d') => Some(Action::SplitRight),
@@ -723,6 +919,10 @@ impl App {
         }
         if self.search.is_some() {
             self.search_key(&event);
+            return;
+        }
+        if self.side_searching {
+            self.sidebar_key(&event);
             return;
         }
         let mods = self.mods();
@@ -820,12 +1020,19 @@ impl App {
                 self.redraw();
                 return;
             }
+            if (position.x as f32) < self.side_width() {
+                self.sidebar_click(position);
+                return;
+            }
+            if std::mem::take(&mut self.side_searching) {
+                self.redraw();
+            }
             let tabs = self.workspace.tabs.len();
             if let Some(area) = self.content_area()
                 && tabs > 1
                 && (position.y as f32) < area.y
             {
-                let index = GridRenderer::tab_at(position.x as f32, area.w, tabs);
+                let index = GridRenderer::tab_at(position.x as f32 - area.x, area.w, tabs);
                 self.refocus(|w, _| w.select_tab(index));
                 return;
             }
@@ -858,8 +1065,30 @@ impl App {
         self.redraw();
     }
 
+    fn scroll_sidebar(&mut self, delta: MouseScrollDelta) {
+        let Some(state) = &self.state else { return };
+        let line = state.gpu.renderer.sidebar_line_height();
+        let visible = (state.window.inner_size().height as f32 / line) as usize;
+        let total: usize = self.side_rows().iter().map(SideRow::lines).sum();
+        let lines = match delta {
+            MouseScrollDelta::LineDelta(_, y) => -y.round() as isize,
+            MouseScrollDelta::PixelDelta(p) => {
+                self.scroll_rest -= p.y / f64::from(line);
+                let whole = self.scroll_rest.trunc();
+                self.scroll_rest -= whole;
+                whole as isize
+            }
+        };
+        self.side_scroll = self.side_scroll.saturating_add_signed(lines).min(total.saturating_sub(visible));
+        self.redraw();
+    }
+
     /// La rueda actúa sobre el panel bajo el puntero.
     fn wheel(&mut self, delta: MouseScrollDelta) {
+        if (self.mouse.x as f32) < self.side_width() {
+            self.scroll_sidebar(delta);
+            return;
+        }
         let Some(id) = self.pane_at(self.mouse) else { return };
         let Some(state) = &self.state else { return };
         let line = f64::from(state.gpu.renderer.cell_size().1);
@@ -905,15 +1134,20 @@ impl App {
             pane.selector.clear();
         }
         pane.selector.validate(&pane.frame);
+        if let Some(cwd) = &pane.status.cwd {
+            pane.project = agents::project_name(cwd, &self.home);
+        }
+        let exited = pane.status.exited;
+        self.poll_soon();
         // Una salida correcta cierra el panel; si falla, se muestra.
-        if pane.status.exited == Some(0) {
+        if exited == Some(0) {
             self.remove_pane(event_loop, id);
             return;
         }
         self.redraw();
     }
 
-    fn tab_titles(&self) -> Vec<String> {
+    fn tab_titles(&self) -> Vec<TabLabel> {
         if self.workspace.tabs.len() < 2 {
             return Vec::new();
         }
@@ -921,14 +1155,11 @@ impl App {
             .tabs
             .iter()
             .map(|tab| {
-                let status = self.panes.get(&tab.focused).map(|p| &p.status);
-                status
-                    .and_then(|s| {
-                        s.title.clone().filter(|t| !t.is_empty()).or_else(|| {
-                            s.cwd.as_ref()?.file_name().map(|n| n.to_string_lossy().into_owned())
-                        })
-                    })
-                    .unwrap_or_else(|| "shell".into())
+                let pane = self.panes.get(&tab.focused);
+                TabLabel {
+                    title: pane.map_or_else(|| "shell".into(), Self::title_of),
+                    agent: pane.and_then(|p| p.agent),
+                }
             })
             .collect()
     }
@@ -978,6 +1209,7 @@ impl App {
             .unwrap_or_else(|| "iNexoTTY".into());
         let matches = self.palette.as_ref().map(|p| p.matches()).unwrap_or_default();
         let items: Vec<(&str, &str)> = matches.iter().map(|m| (m.1, m.2)).collect();
+        let side_rows = if self.side_width() > 0.0 { self.side_rows() } else { Vec::new() };
         let Some(state) = &mut self.state else { return false };
         state.window.set_title(&title);
         let gpu = &mut state.gpu;
@@ -1036,6 +1268,13 @@ impl App {
             tabs: &tabs,
             active_tab: self.workspace.active,
             palette: self.palette.as_ref().map(|p| tty_render::Palette { query: &p.query, items: &items, selected: p.selected }),
+            sidebar: (!side_rows.is_empty()).then(|| Sidebar {
+                rows: &side_rows,
+                filter: self.filter,
+                query: &self.side_query,
+                searching: self.side_searching,
+                scroll: self.side_scroll,
+            }),
         };
         let view = texture.texture.create_view(&Default::default());
         let size = (gpu.config.width, gpu.config.height);
@@ -1132,7 +1371,17 @@ impl ApplicationHandler<Event> for App {
             .into_iter()
             .flatten()
             .min();
-        event_loop.set_control_flow(next.map_or(ControlFlow::Wait, |at| ControlFlow::WaitUntil(at + CONFIRM)));
+        if self.poll_at.is_some_and(|at| Instant::now() >= at) {
+            self.poll_at = None;
+            let agents_changed = self.poll_agents();
+            // Con la barra visible se refrescan además los tiempos.
+            changed |= agents_changed || self.side_width() > 0.0;
+            if self.needs_poll() {
+                self.poll_soon();
+            }
+        }
+        let wake = [next.map(|at| at + CONFIRM), self.poll_at].into_iter().flatten().min();
+        event_loop.set_control_flow(wake.map_or(ControlFlow::Wait, ControlFlow::WaitUntil));
         if changed {
             self.redraw();
         }
@@ -1175,6 +1424,7 @@ impl ApplicationHandler<Event> for App {
                 match &mut self.palette {
                     Some(palette) => palette.edit(|q| q.push_str(&text)),
                     None if self.search.is_some() => self.edit_search(|q| q.push_str(&text)),
+                    None if self.side_searching => self.side_query.push_str(&text),
                     None => self.send(text.into_bytes()),
                 }
                 self.redraw();

@@ -22,10 +22,16 @@ pub enum Action {
     PreviousPrompt,
     NextPrompt,
     NextTheme,
+    ToggleSidebar,
+    NewClaude,
+    NewCodex,
+    NewAntigravity,
+    NewGemini,
+    NewOpenCode,
 }
 
 /// Orden, nombre visible y atajo de macOS.
-pub const ACTIONS: [(Action, &str, &str); 20] = [
+pub const ACTIONS: [(Action, &str, &str); 26] = [
     (Action::NewTab, "Nueva pestaña", "⌘T"),
     (Action::SplitRight, "Dividir a la derecha", "⌘D"),
     (Action::SplitDown, "Dividir abajo", "⇧⌘D"),
@@ -46,6 +52,12 @@ pub const ACTIONS: [(Action, &str, &str); 20] = [
     (Action::PreviousPrompt, "Ir a la orden anterior", "⌘↑"),
     (Action::NextPrompt, "Ir a la orden siguiente", "⌘↓"),
     (Action::NextTheme, "Cambiar de tema", ""),
+    (Action::ToggleSidebar, "Mostrar u ocultar la barra de sesiones", "⌘B"),
+    (Action::NewClaude, "Nueva sesión de Claude Code", ""),
+    (Action::NewCodex, "Nueva sesión de Codex", ""),
+    (Action::NewAntigravity, "Nueva sesión de Antigravity", ""),
+    (Action::NewGemini, "Nueva sesión de Gemini", ""),
+    (Action::NewOpenCode, "Nueva sesión de opencode", ""),
 ];
 
 /// Minúsculas sin tildes, para que «pestana» encuentre «Pestaña».
@@ -127,7 +139,7 @@ mod tests {
     fn seleccion_circular_y_reinicio() {
         let mut p = Palette::default();
         p.step(-1);
-        assert_eq!(p.chosen(), Some(Action::NextTheme));
+        assert_eq!(p.chosen(), Some(Action::NewOpenCode));
         p.edit(|q| q.push('c'));
         assert_eq!(p.selected, 0);
     }

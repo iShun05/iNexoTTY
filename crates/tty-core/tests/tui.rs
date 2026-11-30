@@ -305,3 +305,35 @@ fn integracion_de_zsh_marca_ordenes_y_directorio() {
         t.wait(expected, |t| t.frame.rows[0].text() == expected);
     }
 }
+
+#[test]
+fn reconoce_el_agente_en_primer_plano() {
+    use tty_core::agents::Agent;
+
+    // Un programa real que se anuncia con el nombre de un agente.
+    let dir = std::env::temp_dir().join(format!("inexotty-agente-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let fake = dir.join("claude");
+    let _ = std::fs::remove_file(&fake);
+    std::os::unix::fs::symlink("/bin/sleep", &fake).unwrap();
+    let command = Command::new("/bin/sh", &["-i"]);
+    let session = Session::spawn(command, SIZE, |size| GhosttyEngine::new(size, 100).map_err(|e| e.to_string()), || {}).unwrap();
+    let mut t = Terminal { session, frame: Frame::default(), status: Status::default() };
+    std::thread::sleep(Duration::from_millis(300));
+    assert_eq!(t.session.foreground(), None);
+    t.type_text(&format!("{} 20\n", fake.display()));
+    let start = Instant::now();
+    let argv = loop {
+        if let Some(argv) = t.session.foreground() {
+            break argv;
+        }
+        assert!(start.elapsed() < Duration::from_secs(5), "sin programa en primer plano");
+        std::thread::sleep(Duration::from_millis(20));
+    };
+    assert_eq!(Agent::detect(&argv), Some(Agent::Claude), "{argv:?}");
+    assert_eq!(argv.len(), 2, "no debe incluir el entorno: {} elementos", argv.len());
+    t.status = t.session.snapshot(&mut t.frame);
+    assert!(t.status.last_output.is_some());
+    t.key(Key::Char('c'), true);
+    std::fs::remove_dir_all(dir).unwrap();
+}

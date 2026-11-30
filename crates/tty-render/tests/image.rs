@@ -2,7 +2,8 @@
 
 use tty_config::{Config, Rgb};
 use tty_core::layout::Rect;
-use tty_render::{Fonts, GridRenderer, Palette, Pane, Scene};
+use tty_core::agents::{Agent, Entry, Filter, State, sidebar_rows};
+use tty_render::{Fonts, GridRenderer, Palette, Pane, Scene, Sidebar, TabLabel};
 use tty_vt::{Frame, Size, VtEngine};
 use tty_vt_ghostty::GhosttyEngine;
 
@@ -45,7 +46,7 @@ fn fondos_cursor_seleccion_y_texto() {
     let selected = |_col: u16, row: u16| row == 3;
     let full = Rect { x: 0.0, y: 0.0, w: W as f32, h: H as f32 };
     let pane = Pane { id: 1, area: full, frame: &frame, selected: Some(&selected), marks: &[(0, 0, 7)], focused: true, preedit: "", banner: Some("Aviso de prueba") };
-    let scene = Scene { panes: std::slice::from_ref(&pane), tabs: &[], active_tab: 0, palette: None };
+    let scene = Scene { panes: std::slice::from_ref(&pane), tabs: &[], active_tab: 0, palette: None, sidebar: None };
     let view = texture.create_view(&Default::default());
     renderer.draw(&device, &queue, &view, (W, H), &scene).unwrap();
 
@@ -53,7 +54,7 @@ fn fondos_cursor_seleccion_y_texto() {
     {
         let full = Rect { x: 0.0, y: 0.0, w: W as f32, h: H as f32 };
         let pane = Pane { id: 9, area: full, frame: &glyph_frame, selected: None, marks: &[], focused: false, preedit: "", banner: None };
-        renderer.draw(&device, &queue, &view, (W, H), &Scene { panes: std::slice::from_ref(&pane), tabs: &[], active_tab: 0, palette: None }).unwrap();
+        renderer.draw(&device, &queue, &view, (W, H), &Scene { panes: std::slice::from_ref(&pane), tabs: &[], active_tab: 0, palette: None, sidebar: None }).unwrap();
         if let Some(path) = std::env::var_os("INEXOTTY_PNG_GLYPHS") {
             save(&device, &queue, &texture, extent, path);
         }
@@ -79,6 +80,29 @@ fn fondos_cursor_seleccion_y_texto() {
         renderer.draw(&device, &queue, &view, (W, H), &scene).unwrap();
     }
 
+    // Barra lateral con sesiones.
+    {
+        let entry = |pane, project: &str, title: &str, agent, state, focused| Entry { pane, project: project.into(), title: title.into(), agent, state, since: "2 min".into(), focused };
+        let entries = [
+            entry(1, "iNexoTTY", "Barra lateral de agentes con título largo", Some(Agent::Claude), Some(State::Working), true),
+            entry(2, "iNexoTTY", "Revisar pruebas", Some(Agent::Codex), Some(State::Waiting), false),
+            entry(3, "web", "zsh", None, None, false),
+        ];
+        let rows = sidebar_rows(&entries, Filter::All, "", &[Agent::Claude, Agent::Gemini]);
+        let mut small = GridRenderer::new(&device, &queue, format, Fonts::new(), Config::default().font, Config::default().theme, 1.0);
+        let side = Sidebar { rows: &rows, filter: Filter::All, query: "", searching: false, scroll: 0 };
+        let x = small.sidebar_width();
+        let pane = Pane { id: 5, area: Rect { x, y: 0.0, w: W as f32 - x, h: H as f32 }, frame: &frame, selected: None, marks: &[], focused: true, preedit: "", banner: None };
+        small.draw(&device, &queue, &view, (W, H), &Scene { panes: std::slice::from_ref(&pane), tabs: &[], active_tab: 0, palette: None, sidebar: Some(side) }).unwrap();
+        if let Some(path) = std::env::var_os("INEXOTTY_PNG_SIDEBAR") {
+            save(&device, &queue, &texture, extent, path);
+        }
+        let data = pixels(&device, &queue, &texture, extent);
+        let claude = data.chunks(4).filter(|p| p[0].abs_diff(217) < 4 && p[1].abs_diff(119) < 4 && p[2].abs_diff(87) < 4).count();
+        assert!(claude > 100, "falta el monograma de Claude: {claude}");
+        renderer.draw(&device, &queue, &view, (W, H), &scene).unwrap();
+    }
+
     // Segunda imagen: pestañas, dos paneles y paleta.
     if let Some(path) = std::env::var_os("INEXOTTY_PNG_TABS") {
         let bar = renderer.tab_bar_height();
@@ -89,11 +113,14 @@ fn fondos_cursor_seleccion_y_texto() {
             Pane { id: 2, area: right, frame: &frame, selected: None, marks: &[], focused: true, preedit: "", banner: None },
         ];
         let items = [("Nueva pestaña", "⌘T"), ("Dividir a la derecha", "⌘D")];
-        let tabs = ["zsh".to_owned(), "un título muy largo que debe recortarse en su pestaña".to_owned()];
-        let scene = Scene { panes: &panes, tabs: &tabs, active_tab: 0, palette: Some(Palette { query: "di", items: &items, selected: 1 }) };
+        let tabs = [
+            TabLabel { title: "zsh".into(), agent: None },
+            TabLabel { title: "un título muy largo que debe recortarse en su pestaña".into(), agent: Some(Agent::Claude) },
+        ];
+        let scene = Scene { panes: &panes, tabs: &tabs, active_tab: 0, palette: Some(Palette { query: "di", items: &items, selected: 1 }), sidebar: None };
         renderer.draw(&device, &queue, &view, (W, H), &scene).unwrap();
         save(&device, &queue, &texture, extent, path);
-        renderer.draw(&device, &queue, &view, (W, H), &Scene { panes: std::slice::from_ref(&pane), tabs: &[], active_tab: 0, palette: None }).unwrap();
+        renderer.draw(&device, &queue, &view, (W, H), &Scene { panes: std::slice::from_ref(&pane), tabs: &[], active_tab: 0, palette: None, sidebar: None }).unwrap();
     }
 
     if let Some(path) = std::env::var_os("INEXOTTY_PNG") {

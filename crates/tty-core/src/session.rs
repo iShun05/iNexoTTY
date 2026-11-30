@@ -28,6 +28,8 @@ pub struct Status {
     pub cwd: Option<PathBuf>,
     /// Resultado de la búsqueda en curso.
     pub found: Option<Found>,
+    /// Momento de la última salida del programa.
+    pub last_output: Option<Instant>,
     /// Código de salida cuando el programa terminó.
     pub exited: Option<u32>,
 }
@@ -48,6 +50,7 @@ enum Request {
     Scroll(isize),
     ScrollToBottom,
     Busy(mpsc::Sender<bool>),
+    Foreground(mpsc::Sender<Option<Vec<String>>>),
 }
 
 #[derive(Default)]
@@ -98,6 +101,7 @@ impl Session {
             shared: Arc::clone(&shared),
             frame: Frame::default(),
             search: None,
+            last_output: None,
             wake,
         };
         thread::Builder::new().name("vt".into()).spawn(move || match make(size) {
@@ -137,6 +141,13 @@ impl Session {
         let (sender, receiver) = mpsc::channel();
         self.requests.send(Request::Busy(sender)).is_ok()
             && receiver.recv_timeout(Duration::from_millis(200)).unwrap_or(false)
+    }
+
+    /// Línea de órdenes del programa en primer plano además de la shell.
+    pub fn foreground(&self) -> Option<Vec<String>> {
+        let (sender, receiver) = mpsc::channel();
+        self.requests.send(Request::Foreground(sender)).ok()?;
+        receiver.recv_timeout(Duration::from_millis(200)).ok()?
     }
 
     pub fn input(&self, bytes: Vec<u8>) {
@@ -208,6 +219,7 @@ struct Worker<W> {
     shared: Arc<Mutex<Shared>>,
     frame: Frame,
     search: Option<Search>,
+    last_output: Option<Instant>,
     wake: W,
 }
 
@@ -227,6 +239,7 @@ impl<W: Fn()> Worker<W> {
             scroll_offset: engine.scroll_offset(),
             cwd: engine.working_dir().and_then(|d| local_path(&d)),
             found: self.search.as_ref().map(|s| s.found),
+            last_output: self.last_output,
             exited,
         };
         let mut shared = lock(&self.shared);
@@ -266,6 +279,9 @@ impl<W: Fn()> Worker<W> {
             Request::Prompt(older) => self.jump(engine, older),
             Request::Busy(reply) => {
                 let _ = reply.send(self.pty.busy());
+            }
+            Request::Foreground(reply) => {
+                let _ = reply.send(self.pty.foreground_argv());
             }
         }
     }
@@ -330,12 +346,14 @@ impl<W: Fn()> Worker<W> {
                 recv(requests) -> request => {
                     // El canal se cierra al soltar la sesión: termina el programa.
                     let Ok(request) = request else { return };
+                    let query = matches!(request, Request::Busy(_) | Request::Foreground(_));
                     self.apply(&mut engine, request);
-                    pending = true;
+                    pending |= !query;
                 }
                 recv(output) -> chunk => {
                     let Ok(chunk) = chunk else { break };
                     self.feed(&mut engine, &chunk);
+                    self.last_output = Some(Instant::now());
                     // Con salida continua se siguen atendiendo las peticiones.
                     while let Ok(request) = requests.try_recv() {
                         self.apply(&mut engine, request);

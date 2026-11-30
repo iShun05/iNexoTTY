@@ -122,9 +122,56 @@ impl Pty {
         false
     }
 
+    /// Línea de órdenes del programa en primer plano, si no es el que se lanzó.
+    pub fn foreground_argv(&self) -> Option<Vec<String>> {
+        #[cfg(unix)]
+        if self.busy() {
+            return process_argv(self.master.process_group_leader()?);
+        }
+        None
+    }
+
     pub fn kill(&mut self) -> io::Result<()> {
         self.child.kill()
     }
+}
+
+/// Argumentos de un proceso propio.
+#[cfg(target_os = "macos")]
+fn process_argv(pid: libc::pid_t) -> Option<Vec<String>> {
+    let mut mib = [libc::CTL_KERN, libc::KERN_PROCARGS2, pid];
+    let mut size: libc::size_t = 0;
+    // SAFETY: con el destino nulo, `sysctl` solo escribe el tamaño necesario.
+    let sized = unsafe { libc::sysctl(mib.as_mut_ptr(), 3, std::ptr::null_mut(), &mut size, std::ptr::null_mut(), 0) };
+    if sized != 0 || size < 4 {
+        return None;
+    }
+    let mut data = vec![0u8; size];
+    // SAFETY: `data` tiene `size` bytes y `sysctl` no escribe más de ese tamaño.
+    let read = unsafe { libc::sysctl(mib.as_mut_ptr(), 3, data.as_mut_ptr().cast(), &mut size, std::ptr::null_mut(), 0) };
+    if read != 0 {
+        return None;
+    }
+    parse_procargs(data.get(..size)?)
+}
+
+/// Formato de `KERN_PROCARGS2`: número de argumentos, ruta del ejecutable, ceros de
+/// relleno y los argumentos terminados en cero. Detrás va el entorno, que se ignora.
+#[cfg(target_os = "macos")]
+fn parse_procargs(data: &[u8]) -> Option<Vec<String>> {
+    let count = usize::try_from(i32::from_ne_bytes(data.get(..4)?.try_into().ok()?)).ok()?;
+    let rest = data.get(4..)?;
+    let end = rest.iter().position(|&b| b == 0)?;
+    let rest = &rest[end..];
+    let start = rest.iter().position(|&b| b != 0)?;
+    Some(rest[start..].split(|&b| b == 0).take(count.min(64)).map(|a| String::from_utf8_lossy(a).into_owned()).collect())
+}
+
+#[cfg(all(unix, not(target_os = "macos")))]
+fn process_argv(pid: libc::pid_t) -> Option<Vec<String>> {
+    let data = std::fs::read(format!("/proc/{pid}/cmdline")).ok()?;
+    let args: Vec<String> = data.split(|&b| b == 0).filter(|a| !a.is_empty()).take(64).map(|a| String::from_utf8_lossy(a).into_owned()).collect();
+    (!args.is_empty()).then_some(args)
 }
 
 impl Drop for Pty {
