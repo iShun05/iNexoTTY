@@ -190,6 +190,16 @@ impl GridRenderer {
                 let label = self.ui_text("Sin sesiones", 12.5, false, t.faint, r.w);
                 layer.labels.push(Label::centered(label, r, clip));
             }
+            Kind::Dossier(dossier) => {
+                let top = Rect { y: r.y + self.pt(3.0), h: self.pt(19.0), ..r };
+                let bottom = Rect { y: r.y + self.pt(21.0), h: self.pt(16.0), ..r };
+                let width = r.w - 2.0 * pad;
+                let goal = self.ui_text(&dossier.goal, 12.5, false, t.secondary, width);
+                layer.labels.push(Label::left(goal, r.x + pad, top, clip));
+                let line = format!("{} · {} de {}", dossier.status, dossier.done, dossier.total);
+                let label = self.ui_text(&line, 11.0, false, t.tertiary, width);
+                layer.labels.push(Label::left(label, r.x + pad, bottom, clip));
+            }
             Kind::Launch(agent) => {
                 let over = hover.amount(Hit::Launch(*agent));
                 let radius = self.pt(8.0);

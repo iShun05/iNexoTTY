@@ -158,7 +158,7 @@ fn interfaz_y_terminal() {
         entry(2, "iNexoTTY", "Revisar pruebas", Some(Agent::Codex), Some(State::Waiting), false),
         entry(3, "web", "zsh", None, None, false),
     ];
-    let rows = sidebar_rows(&entries, Filter::All, "", &Agent::ALL);
+    let rows = sidebar_rows(&entries, Filter::All, "", &Agent::ALL, &[]);
     let layout = Layout::compute(&Input { width: W as f32, height: H as f32, scale: SCALE, sidebar: 1.0, tabs: 3, fullscreen: false, rows: &rows, scroll: 0.0 });
     let c = layout.content;
     let half = (c.w / 2.0).floor();
@@ -234,7 +234,7 @@ fn captura_de_ejemplo() {
         entry(2, "inexo", "Documentar la API", Some(Agent::Codex), Some(State::Waiting), false),
         entry(3, "web", "zsh", None, None, false),
     ];
-    let rows = sidebar_rows(&entries, Filter::All, "", &Agent::ALL);
+    let rows = sidebar_rows(&entries, Filter::All, "", &Agent::ALL, &[]);
     let layout = Layout::compute(&Input { width: W as f32, height: H as f32, scale: SCALE, sidebar: 1.0, tabs: 3, fullscreen: false, rows: &rows, scroll: 0.0 });
     let c = layout.content;
     let half = (c.w / 2.0).floor();

@@ -1,5 +1,20 @@
 # Historial de iNexoTTY
 
+## v0.12 — 2026-11-30
+
+**Añadido** (macOS)
+
+- Pestaña nueva en la carpeta que pide iNexo («Abrir en iNexoTTY», iNexo 0.7.21).
+- Dossiers abiertos de iRelevo en la barra de sesiones, en solo lectura.
+
+**Límites conocidos**
+
+- La apertura desde iNexo no se ha probado a mano con las dos apps.
+
+**Archivos y pruebas**
+
+- `crates/tty-core/src/{ecosystem,agents,chrome}.rs`, `tty-render`, `tty-app`. 83 pruebas en macOS.
+
 ## v0.11 — 2026-11-30
 
 **Añadido** (macOS)

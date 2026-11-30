@@ -13,6 +13,7 @@ use tty_config::{Config, THEMES, Theme};
 use tty_core::{
     agents::{self, Agent, Entry, Filter, Row as SideRow, State as AgentState},
     chrome::{self, Hit, Layout},
+    ecosystem::{self, Dossier},
     motion::Tween,
     environment::inherited_to_remove,
     input::{Key, MouseAction, MouseButton as Button, Mods, encode_key, encode_mouse, encode_paste, paste_needs_confirmation},
@@ -61,6 +62,8 @@ const GRIP: f32 = 4.0;
 const DOUBLE_CLICK: Duration = Duration::from_millis(400);
 /// La sesión se guarda cuando dejan de llegar cambios durante este tiempo.
 const SAVE_DELAY: Duration = Duration::from_millis(800);
+/// Con la barra visible, cada cuánto se releen los dossiers de iRelevo.
+const DOSSIER_POLL: Duration = Duration::from_secs(5);
 
 #[derive(Debug)]
 pub enum Event {
@@ -68,6 +71,8 @@ pub enum Event {
     Session(PaneId),
     /// El archivo de configuración cambió.
     Config,
+    /// Otra app pide abrir una carpeta.
+    OpenRequest,
     /// Terminó la lectura de los registros de uso.
     Usage(Vec<(String, String)>),
 }
@@ -209,6 +214,10 @@ pub struct App {
     save_at: Option<Instant>,
     /// Panel de uso abierto; sin filas mientras se leen los registros.
     usage: Option<Vec<(String, String)>>,
+    dossiers: Vec<Dossier>,
+    dossiers_at: Option<Instant>,
+    // Mantiene vivo el observador de peticiones de apertura.
+    _requests: Option<Box<dyn std::any::Any>>,
 }
 
 impl App {
@@ -278,6 +287,9 @@ impl App {
             saved: None,
             save_at: None,
             usage: None,
+            dossiers: Vec::new(),
+            dossiers_at: None,
+            _requests: None,
         }
     }
 
@@ -540,6 +552,42 @@ impl App {
             && std::mem::take(&mut pane.attention)
         {
             self.redraw();
+        }
+    }
+
+    /// Archivo donde otra app deja la carpeta que quiere abrir.
+    fn request_path(&self) -> Option<PathBuf> {
+        Some(self.session_path.as_ref()?.parent()?.join("open-request"))
+    }
+
+    fn watch_requests(&mut self) {
+        let Some(path) = self.request_path() else { return };
+        let Some(parent) = path.parent() else { return };
+        if std::fs::create_dir_all(parent).is_err() {
+            return;
+        }
+        let proxy = self.proxy.clone();
+        self._requests = tty_config::watch(&path, move || {
+            let _ = proxy.send_event(Event::OpenRequest);
+        })
+        .map(|w| Box::new(w) as Box<dyn std::any::Any>);
+    }
+
+    /// Abre en una pestaña nueva la carpeta pedida, si hay una petición válida.
+    fn open_requested(&mut self) {
+        let Some(path) = self.request_path() else { return };
+        let Some(dir) = ecosystem::take_open_request(&path, std::time::SystemTime::now()) else { return };
+        let id = self.workspace.new_tab();
+        match self.spawn_pane(id, Some(dir)) {
+            Ok(()) => {
+                self.report_focus_change();
+                self.relayout();
+            }
+            Err(error) => {
+                self.workspace.close(id);
+                self.config_error = Some(format!("no se pudo abrir la carpeta pedida: {error}"));
+                self.relayout();
+            }
         }
     }
 
@@ -838,6 +886,15 @@ impl App {
     fn poll_agents(&mut self) -> bool {
         let now = Instant::now();
         let mut changed = false;
+        if self.sidebar && self.dossiers_at.is_none_or(|at| now.duration_since(at) >= DOSSIER_POLL) {
+            self.dossiers_at = Some(now);
+            let dir = std::env::var_os("CLAUDE_TEAM_HOME")
+                .map(PathBuf::from)
+                .unwrap_or_else(|| self.home.join("Library/Application Support/Claude Team"));
+            let found = ecosystem::dossiers(&dir, std::time::SystemTime::now());
+            changed = found != self.dossiers;
+            self.dossiers = found;
+        }
         for pane in self.panes.values_mut() {
             let agent = pane.session.foreground().and_then(|argv| Agent::detect(&argv));
             pane.status.last_output = pane.session.status().last_output;
@@ -891,7 +948,7 @@ impl App {
                 })
             })
             .collect();
-        agents::sidebar_rows(&entries, self.filter, &self.side_query, &self.installed)
+        agents::sidebar_rows(&entries, self.filter, &self.side_query, &self.installed, &self.dossiers)
     }
 
     fn toggle_sidebar(&mut self) {
@@ -902,6 +959,7 @@ impl App {
         let duration = self.duration(SIDEBAR_TIME);
         self.motion.sidebar.go(if self.sidebar { 1.0 } else { 0.0 }, duration, Instant::now());
         if self.sidebar {
+            self.dossiers_at = None;
             self.poll_agents();
             self.poll_soon();
         } else {
@@ -1999,6 +2057,8 @@ impl ApplicationHandler<Event> for App {
                 self.spawn_pane(id, None)?;
             }
             self.relayout();
+            self.watch_requests();
+            self.open_requested();
             Ok(())
         });
         match started {
@@ -2014,6 +2074,7 @@ impl ApplicationHandler<Event> for App {
         match event {
             Event::Session(id) => self.session_changed(event_loop, id),
             Event::Config => self.reload_config(),
+            Event::OpenRequest => self.open_requested(),
             Event::Usage(rows) => {
                 // Si ya se cerró el panel, el resultado se descarta.
                 if self.usage.is_some() {

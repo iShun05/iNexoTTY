@@ -2,6 +2,7 @@
 
 pub mod agents;
 pub mod chrome;
+pub mod ecosystem;
 pub mod motion;
 pub mod environment;
 pub mod input;

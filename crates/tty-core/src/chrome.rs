@@ -3,6 +3,7 @@
 
 use crate::{
     agents::{Agent, Entry, Filter, Row},
+    ecosystem::Dossier,
     layout::{PaneId, Rect},
 };
 
@@ -27,6 +28,7 @@ pub enum Kind {
     Session(Entry),
     Empty,
     Launch(Agent),
+    Dossier(Dossier),
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -146,6 +148,14 @@ impl Layout {
                         push(Kind::Header("Nueva sesión".into()), Rect { x, y: y + px(10.0), w: inner, h: px(20.0) });
                         y += px(34.0);
                     }
+                    Row::Relay => {
+                        push(Kind::Header("iRelevo".into()), Rect { x, y: y + px(10.0), w: inner, h: px(20.0) });
+                        y += px(34.0);
+                    }
+                    Row::Dossier(dossier) => {
+                        push(Kind::Dossier(dossier.clone()), Rect { x, y, w: inner, h: px(40.0) });
+                        y += px(44.0);
+                    }
                     Row::Launch(agent) => {
                         push(Kind::Launch(*agent), Rect { x, y, w: inner, h: px(30.0) });
                         y += px(32.0);
@@ -241,7 +251,7 @@ mod tests {
 
     #[test]
     fn barra_lateral_y_contenido() {
-        let rows = sidebar_rows(&[], Filter::All, "", &Agent::ALL);
+        let rows = sidebar_rows(&[], Filter::All, "", &Agent::ALL, &[]);
         let hidden = layout(1000.0, 0.0, 1, &rows);
         assert!(hidden.items.is_empty());
         assert_eq!(hidden.content.x, 8.0);

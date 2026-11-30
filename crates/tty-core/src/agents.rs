@@ -6,7 +6,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use crate::{layout::PaneId, search::fold};
+use crate::{ecosystem::Dossier, layout::PaneId, search::fold};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Agent {
@@ -188,10 +188,13 @@ pub enum Row {
     Empty,
     NewSession,
     Launch(Agent),
+    /// Cabecera y entradas de iRelevo.
+    Relay,
+    Dossier(Dossier),
 }
 
 /// Contenido de la barra: cabecera, sesiones por proyecto y agentes que se pueden abrir.
-pub fn sidebar_rows(entries: &[Entry], filter: Filter, query: &str, installed: &[Agent]) -> Vec<Row> {
+pub fn sidebar_rows(entries: &[Entry], filter: Filter, query: &str, installed: &[Agent], dossiers: &[Dossier]) -> Vec<Row> {
     let counts = Filter::ALL.map(|f| entries.iter().filter(|e| f.accepts(e)).count());
     let mut rows = vec![Row::Filters(counts), Row::Search];
     let folded = |text: &str| text.chars().map(fold).collect::<String>();
@@ -217,6 +220,10 @@ pub fn sidebar_rows(entries: &[Entry], filter: Filter, query: &str, installed: &
     }
     if shown.is_empty() {
         rows.push(Row::Empty);
+    }
+    if !dossiers.is_empty() {
+        rows.push(Row::Relay);
+        rows.extend(dossiers.iter().cloned().map(Row::Dossier));
     }
     if !installed.is_empty() {
         rows.push(Row::NewSession);
@@ -294,15 +301,15 @@ mod tests {
             entry(2, "app", "zsh", None),
             entry(3, "web", "Pruebas", Some(State::Waiting)),
         ];
-        let rows = sidebar_rows(&entries, Filter::All, "", &[Agent::Codex]);
+        let rows = sidebar_rows(&entries, Filter::All, "", &[Agent::Codex], &[]);
         assert_eq!(rows[0], Row::Filters([3, 1, 1]));
         let panes: Vec<_> = rows.iter().filter_map(|r| match r { Row::Session(e) => Some(e.pane), _ => None }).collect();
         assert_eq!(panes, [1, 3, 2], "agrupadas por proyecto");
         assert_eq!(rows.last(), Some(&Row::Launch(Agent::Codex)));
-        let waiting = sidebar_rows(&entries, Filter::Waiting, "", &[]);
+        let waiting = sidebar_rows(&entries, Filter::Waiting, "", &[], &[]);
         assert_eq!(waiting.len(), 4);
-        let found = sidebar_rows(&entries, Filter::All, "diseno", &[]);
+        let found = sidebar_rows(&entries, Filter::All, "diseno", &[], &[]);
         assert!(matches!(&found[3], Row::Session(e) if e.pane == 1) && found.len() == 4);
-        assert_eq!(sidebar_rows(&entries, Filter::All, "nada", &[])[2], Row::Empty);
+        assert_eq!(sidebar_rows(&entries, Filter::All, "nada", &[], &[])[2], Row::Empty);
     }
 }

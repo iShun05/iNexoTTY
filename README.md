@@ -3,7 +3,7 @@
 <p align="center">Terminal nativa, rápida y modular, escrita en Rust, con libghostty-vt y dibujo por GPU.</p>
 <p align="center">[iNexo](https://github.com/iShun05/Nexo) · **iNexoTTY** · [iRelevo](https://github.com/iShun05/iRelevo)</p>
 <p align="center"><img src="docs/captura.png" width="900" alt="iNexoTTY con datos de ejemplo"></p>
-**Versión actual:** v0.11 · **Plataforma publicada:** macOS 13 o posterior, Apple Silicon (probada en macOS 27.2.1). Linux y Windows llegan en la fase 2.
+**Versión actual:** v0.12 · **Plataforma publicada:** macOS 13 o posterior, Apple Silicon (probada en macOS 27.2.1). Linux y Windows llegan en la fase 2.
 
 ## Descargar e instalar
 1. Descarga [iNexoTTY.zip](https://github.com/iShun05/iNexoTTY/releases/latest/download/iNexoTTY.zip).
@@ -54,6 +54,10 @@
 
 Versión y contacto: menú **iNexoTTY → Acerca de iNexoTTY**.
 
+## Ecosistema
+- **[iNexo](https://github.com/iShun05/Nexo) → terminal:** «Abrir en iNexoTTY», en las opciones de un proyecto, abre una pestaña en su carpeta. iNexo deja solo la ruta en `~/Library/Application Support/iNexoTTY/open-request`; nunca una orden.
+- **[iRelevo](https://github.com/iShun05/iRelevo):** la barra de sesiones muestra los dossiers abiertos de la última semana (objetivo, estado y avance). Es de solo lectura: se aprueban en iRelevo.
+
 ## Configuración
 Archivo `~/.config/inexotty/config.toml` (⌘, lo crea). Opciones: `scrollback`, `option_as_alt`, `confirm_multiline_paste`, `animations`, `restore_session`, `agent_bell`, `shell`, `[font] family, size` y `[theme] name, background, foreground, cursor, selection, palette`.
 
@@ -97,7 +101,8 @@ Con `INEXOTTY_SIGN_IDENTITY` se firma con tu certificado; sin ella, de forma loc
 ## Versiones y código fuente
 | Versión | Fecha | Cambios | Código |
 |---|---|---|---|
-| [`v0.11`](https://github.com/iShun05/iNexoTTY/releases/tag/v0.11) **(actual)** | 2026-11-30 | Avisos de agentes y panel de uso | [Ver código](https://github.com/iShun05/iNexoTTY/tree/v0.11) · [ZIP](https://github.com/iShun05/iNexoTTY/archive/refs/tags/v0.11.zip) |
+| [`v0.12`](https://github.com/iShun05/iNexoTTY/releases/tag/v0.12) **(actual)** | 2026-11-30 | Conexión con iNexo e iRelevo | [Ver código](https://github.com/iShun05/iNexoTTY/tree/v0.12) · [ZIP](https://github.com/iShun05/iNexoTTY/archive/refs/tags/v0.12.zip) |
+| [`v0.11`](https://github.com/iShun05/iNexoTTY/releases/tag/v0.11) | 2026-11-30 | Avisos de agentes y panel de uso | [Ver código](https://github.com/iShun05/iNexoTTY/tree/v0.11) · [ZIP](https://github.com/iShun05/iNexoTTY/archive/refs/tags/v0.11.zip) |
 | [`v0.10`](https://github.com/iShun05/iNexoTTY/releases/tag/v0.10) | 2026-11-30 | Enlaces, arrastrar archivos, paneles redimensionables, pestañas, sesión y avisos | [Ver código](https://github.com/iShun05/iNexoTTY/tree/v0.10) · [ZIP](https://github.com/iShun05/iNexoTTY/archive/refs/tags/v0.10.zip) |
 | [`v0.9`](https://github.com/iShun05/iNexoTTY/releases/tag/v0.9) | 2026-11-30 | Código abierto (MIT) e imágenes | [Ver código](https://github.com/iShun05/iNexoTTY/tree/v0.9) · [ZIP](https://github.com/iShun05/iNexoTTY/archive/refs/tags/v0.9.zip) |
 | [`v0.8`](https://github.com/iShun05/iNexoTTY/releases/tag/v0.8) | 2026-11-30 | Icono nuevo en matriz de puntos | [Ver código](https://github.com/iShun05/iNexoTTY/tree/v0.8) · [ZIP](https://github.com/iShun05/iNexoTTY/archive/refs/tags/v0.8.zip) |
