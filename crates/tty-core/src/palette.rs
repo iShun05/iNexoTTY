@@ -18,10 +18,14 @@ pub enum Action {
     ZoomOut,
     ZoomReset,
     OpenConfig,
+    Search,
+    PreviousPrompt,
+    NextPrompt,
+    NextTheme,
 }
 
 /// Orden, nombre visible y atajo de macOS.
-pub const ACTIONS: [(Action, &str, &str); 16] = [
+pub const ACTIONS: [(Action, &str, &str); 20] = [
     (Action::NewTab, "Nueva pestaña", "⌘T"),
     (Action::SplitRight, "Dividir a la derecha", "⌘D"),
     (Action::SplitDown, "Dividir abajo", "⇧⌘D"),
@@ -38,6 +42,10 @@ pub const ACTIONS: [(Action, &str, &str); 16] = [
     (Action::ZoomOut, "Letra más pequeña", "⌘−"),
     (Action::ZoomReset, "Tamaño de letra original", "⌘0"),
     (Action::OpenConfig, "Abrir configuración", "⌘,"),
+    (Action::Search, "Buscar en el historial", "⌘F"),
+    (Action::PreviousPrompt, "Ir a la orden anterior", "⌘↑"),
+    (Action::NextPrompt, "Ir a la orden siguiente", "⌘↓"),
+    (Action::NextTheme, "Cambiar de tema", ""),
 ];
 
 /// Minúsculas sin tildes, para que «pestana» encuentre «Pestaña».
@@ -119,7 +127,7 @@ mod tests {
     fn seleccion_circular_y_reinicio() {
         let mut p = Palette::default();
         p.step(-1);
-        assert_eq!(p.chosen(), Some(Action::OpenConfig));
+        assert_eq!(p.chosen(), Some(Action::NextTheme));
         p.edit(|q| q.push('c'));
         assert_eq!(p.selected, 0);
     }

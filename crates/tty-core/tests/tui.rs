@@ -21,12 +21,16 @@ struct Terminal {
 
 impl Terminal {
     fn run(script: &str) -> Self {
+        Self::run_with(script, 1000)
+    }
+
+    fn run_with(script: &str, scrollback: usize) -> Self {
         let mut command = Command::new("/bin/sh", &["-c", script]);
         command.env.push(("LANG".into(), "es_ES.UTF-8".into()));
         let session = Session::spawn(
             command,
             SIZE,
-            |size| GhosttyEngine::new(size, 1000).map_err(|e| e.to_string()),
+            move |size| GhosttyEngine::new(size, scrollback).map_err(|e| e.to_string()),
             || {},
         )
         .unwrap();
@@ -235,4 +239,64 @@ fn encoger_el_panel_conserva_lo_escrito() {
     t.session.resize(Size { cols: 80, rows: 10 });
     t.wait("tamaño", |t| t.frame.rows.len() == 10);
     assert!(t.screen().contains("marca\nlinea1\nlinea2"), "{}", t.screen());
+}
+
+#[test]
+fn buscar_en_el_historial() {
+    let mut t = Terminal::run("i=1; while [ $i -le 200 ]; do echo fila-$i; [ $i = 5 -o $i = 90 ] && echo AGÚJA-$i; i=$((i+1)); done; echo fin; read x");
+    t.see("fin");
+    t.session.find("aguja", true);
+    t.wait("la más reciente", |t| t.status.found.is_some_and(|f| (f.current, f.total) == (2, 2)) && t.screen().contains("AGÚJA-90"));
+    t.session.find("aguja", true);
+    t.wait("la anterior", |t| t.status.found.is_some_and(|f| f.current == 1) && t.screen().contains("AGÚJA-5"));
+    t.session.find("no existe", true);
+    t.wait("nada", |t| t.status.found.is_some_and(|f| f.total == 0) && t.status.scroll_offset == 0);
+    t.session.end_search();
+    t.wait("fin de búsqueda", |t| t.status.found.is_none() && t.screen().contains("fin"));
+}
+
+#[test]
+fn saltar_entre_ordenes() {
+    let script = "for n in uno dos tres; do printf '\\033]133;A\\007> %s\\n' $n; seq 1 60; done; echo fin; read x";
+    let mut t = Terminal::run(script);
+    t.see("fin");
+    for expected in ["> tres", "> dos", "> uno"] {
+        t.session.jump_to_prompt(true);
+        t.wait(expected, |t| t.frame.rows[0].text() == expected);
+    }
+    t.session.jump_to_prompt(false);
+    t.wait("siguiente", |t| t.frame.rows[0].text() == "> dos");
+}
+
+#[test]
+fn buscar_en_un_historial_grande_es_rapido() {
+    let mut t = Terminal::run_with("seq 1 20000; echo fin; read x", 10_000);
+    t.see("fin");
+    let start = Instant::now();
+    t.session.find("19999", true);
+    t.wait("resultado", |t| t.status.found.is_some_and(|f| f.total == 1));
+    let elapsed = start.elapsed();
+    println!("búsqueda en 10000 líneas: {elapsed:?}");
+    assert!(elapsed < Duration::from_millis(500), "{elapsed:?}");
+}
+
+#[test]
+fn integracion_de_zsh_marca_ordenes_y_directorio() {
+    if !std::path::Path::new("/bin/zsh").exists() {
+        eprintln!("OMITIDA: sin zsh");
+        return;
+    }
+    let script = concat!(env!("CARGO_MANIFEST_DIR"), "/../../packaging/shell-integration.zsh");
+    // `-f` evita la configuración del usuario.
+    let mut command = Command::new("/bin/zsh", &["-f", "-i"]);
+    command.env.push(("TERM_PROGRAM".into(), "iNexoTTY".into()));
+    let session = Session::spawn(command, SIZE, |size| GhosttyEngine::new(size, 100).map_err(|e| e.to_string()), || {}).unwrap();
+    let mut t = Terminal { session, frame: Frame::default(), status: Status::default() };
+    t.type_text(&format!("PS1='$ '; source '{script}'\n"));
+    t.type_text("cd /usr/share\necho uno\nseq 1 60\n");
+    t.wait("directorio", |t| t.status.cwd.as_deref() == Some(std::path::Path::new("/usr/share")) && t.screen().contains("60"));
+    for expected in ["$ seq 1 60", "$ echo uno"] {
+        t.session.jump_to_prompt(true);
+        t.wait(expected, |t| t.frame.rows[0].text() == expected);
+    }
 }

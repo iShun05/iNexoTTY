@@ -4,12 +4,12 @@ use std::{cell::RefCell, rc::Rc};
 
 use libghostty_vt::{
     RenderState, Terminal, TerminalOptions,
-    terminal::{Mode, ScrollViewport},
+    terminal::{Mode, Point, PointCoordinate, ScrollViewport},
     render::{CellIterator, Dirty, RowIterator},
-    screen::CellWide,
+    screen::{CellWide, RowSemanticPrompt},
     style::{StyleColor, Underline},
 };
-use tty_vt::{Attrs, Cell, Color, Cursor, Frame, Modes, MouseMode, Size, VtEngine};
+use tty_vt::{Attrs, Cell, Color, Cursor, Frame, HistoryLine, Modes, MouseMode, Size, VtEngine};
 
 /// Tamaño de celda provisional para los protocolos que informan píxeles.
 const CELL_PX: (u32, u32) = (8, 16);
@@ -102,6 +102,32 @@ impl GhosttyEngine {
     }
 }
 
+impl GhosttyEngine {
+    fn history_line(&self, y: u32, cols: u16) -> libghostty_vt::error::Result<HistoryLine> {
+        let mut line = HistoryLine::default();
+        let mut graphemes = ['\0'; 32];
+        for x in 0..cols {
+            let cell = self.terminal.grid_ref(Point::Screen(PointCoordinate { x, y }))?;
+            if x == 0 {
+                line.prompt = cell.row()?.semantic_prompt()? == RowSemanticPrompt::Prompt;
+            }
+            let raw = cell.cell()?;
+            if matches!(raw.wide()?, CellWide::SpacerTail | CellWide::SpacerHead) {
+                continue;
+            }
+            if raw.has_text()? {
+                // Un grafema más largo que el búfer se omite en la búsqueda.
+                let count = cell.graphemes(&mut graphemes).unwrap_or(0);
+                line.text.extend(&graphemes[..count]);
+            } else {
+                line.text.push(' ');
+            }
+        }
+        line.text.truncate(line.text.trim_end().len());
+        Ok(line)
+    }
+}
+
 fn color(value: StyleColor) -> Color {
     match value {
         StyleColor::None => Color::Default,
@@ -173,6 +199,14 @@ impl VtEngine for GhosttyEngine {
 
     fn scroll_to_bottom(&mut self) {
         self.terminal.scroll_viewport(ScrollViewport::Bottom);
+    }
+
+    fn history(&self) -> Vec<HistoryLine> {
+        let total = self.terminal.total_rows().unwrap_or(0);
+        let cols = self.terminal.cols().unwrap_or(0);
+        (0..total)
+            .map(|y| self.history_line(y as u32, cols).unwrap_or_default())
+            .collect()
     }
 
     fn scroll_offset(&self) -> usize {

@@ -19,3 +19,11 @@ fn directorio_osc7() {
     engine.feed(b"\x1b]7;file://host/proyecto\x07");
     assert_eq!(engine.working_dir().as_deref(), Some("file://host/proyecto"));
 }
+
+#[test]
+fn marcas_de_orden_osc133() {
+    let mut engine = make(Size { cols: 20, rows: 5 }, 100);
+    engine.feed(b"\x1b]133;A\x07$ ls\r\n\x1b]133;C\x07a b\r\n\x1b]133;D\x07\x1b]133;A\x07$ pwd\r\n\x1b]133;C\x07/tmp");
+    let prompts: Vec<_> = engine.history().into_iter().filter(|l| l.prompt).map(|l| l.text).collect();
+    assert_eq!(prompts, ["$ ls", "$ pwd"]);
+}

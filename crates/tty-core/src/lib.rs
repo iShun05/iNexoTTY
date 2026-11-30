@@ -3,5 +3,6 @@
 pub mod input;
 pub mod layout;
 pub mod palette;
+pub mod search;
 pub mod selection;
 pub mod session;

@@ -1,5 +1,23 @@
 # Historial de iNexoTTY
 
+## v0.4 — 2026-11-30
+
+**Añadido** (macOS)
+
+- **Búsqueda en el historial** (⌘F) con coincidencias resaltadas y contador.
+- **Salto entre órdenes** (⌘↑ / ⌘↓) y script de integración para zsh.
+- **Cinco temas** sobre fondo negro, elegibles en la configuración o la paleta.
+
+**Límites conocidos**
+
+- La búsqueda no encuentra texto partido entre dos filas.
+- El salto entre órdenes requiere la integración de la shell; con el motor de reserva no está disponible.
+- Faltan Linux y Windows.
+
+**Archivos y pruebas**
+
+- `crates/tty-core/src/search.rs`, `tty-vt*`, `tty-config`, `packaging/shell-integration.zsh`. 50 pruebas en macOS; búsqueda, salto con zsh y cambio de tema vistos en pantalla.
+
 ## v0.3 — 2026-11-30
 
 **Añadido** (macOS)

@@ -97,6 +97,13 @@ pub fn check<E: VtEngine>(make: impl Fn(Size, usize) -> E) -> Vec<(&'static str,
     e.update(&mut f);
     results.push(("desplazamiento", bottom && up && f.rows[0].text() == "l26" && e.scroll_offset() == 0 && f.cursor.visible));
 
+    let lines: String = (0..30).map(|i| format!("l{i} ñ 漢\r\n")).collect();
+    let (mut e, _) = run(&make, lines.as_bytes());
+    e.scroll(-10);
+    let history = e.history();
+    results.push(("historial_completo", history.len() == 31 && history[0].text == "l0 ñ 漢" && history[29].text == "l29 ñ 漢"
+        && history[30].text.is_empty() && e.scroll_offset() == 10));
+
     // Entrada hostil: no debe provocar pánico.
     let (mut e, mut f) = run(&make, b"\x1b[999999;999999H\x1b[999999@\x1b]8;;\x07\x1bP\xff\xfe\x1b\\\xc3");
     e.resize(Size { cols: 1, rows: 1 });

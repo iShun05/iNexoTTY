@@ -40,7 +40,7 @@ fn fondos_cursor_seleccion_y_texto() {
     engine.update(&mut frame);
     let selected = |_col: u16, row: u16| row == 3;
     let full = Rect { x: 0.0, y: 0.0, w: W as f32, h: H as f32 };
-    let pane = Pane { id: 1, area: full, frame: &frame, selected: Some(&selected), focused: true, preedit: "", banner: Some("Aviso de prueba") };
+    let pane = Pane { id: 1, area: full, frame: &frame, selected: Some(&selected), marks: &[(0, 0, 7)], focused: true, preedit: "", banner: Some("Aviso de prueba") };
     let scene = Scene { panes: std::slice::from_ref(&pane), tabs: &[], active_tab: 0, palette: None };
     let view = texture.create_view(&Default::default());
     renderer.draw(&device, &queue, &view, (W, H), &scene).unwrap();
@@ -51,8 +51,8 @@ fn fondos_cursor_seleccion_y_texto() {
         let half = Rect { x: 0.0, y: bar, w: 511.0, h: H as f32 - bar };
         let right = Rect { x: 513.0, ..half };
         let panes = [
-            Pane { id: 1, area: half, frame: &frame, selected: None, focused: false, preedit: "", banner: None },
-            Pane { id: 2, area: right, frame: &frame, selected: None, focused: true, preedit: "", banner: None },
+            Pane { id: 1, area: half, frame: &frame, selected: None, marks: &[], focused: false, preedit: "", banner: None },
+            Pane { id: 2, area: right, frame: &frame, selected: None, marks: &[], focused: true, preedit: "", banner: None },
         ];
         let items = [("Nueva pestaña", "⌘T"), ("Dividir a la derecha", "⌘D")];
         let tabs = ["zsh".to_owned(), "un título muy largo que debe recortarse en su pestaña".to_owned()];
@@ -77,6 +77,7 @@ fn fondos_cursor_seleccion_y_texto() {
     assert_eq!(pixel(2.5, 1.5), Rgb(200, 0, 0), "fondo de celda");
     assert_ne!(pixel(30.5, 3.5), Rgb(0, 0, 0), "selección");
     assert_ne!(pixel(2.5, 4.5), Rgb(0, 0, 0), "cursor");
+    assert_ne!(pixel(8.05, 0.1), pixel(7.95, 0.1), "marca de búsqueda");
     let lit = data.chunks(4).take((W * 60) as usize).filter(|p| p[1] > 100).count();
     assert!(lit > 100, "no se ve texto: {lit} píxeles");
 }

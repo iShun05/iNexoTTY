@@ -10,7 +10,7 @@ use alacritty_terminal::{
     term::{Config, TermDamage, TermMode, cell::Flags, test::TermSize},
     vte::ansi::{Color as AColor, Processor},
 };
-use tty_vt::{Attrs, Cell, Color, Cursor, Frame, Modes, MouseMode, Size, VtEngine};
+use tty_vt::{Attrs, Cell, Color, Cursor, Frame, HistoryLine, Modes, MouseMode, Size, VtEngine};
 
 #[derive(Default)]
 struct Shared {
@@ -180,6 +180,27 @@ impl VtEngine for AlacrittyEngine {
 
     fn scroll_to_bottom(&mut self) {
         self.term.scroll_display(Scroll::Bottom);
+    }
+
+    fn history(&self) -> Vec<HistoryLine> {
+        let grid = self.term.grid();
+        let first = -(grid.history_size() as i32);
+        (first..grid.screen_lines() as i32)
+            .map(|y| {
+                let mut text = String::new();
+                for x in 0..grid.columns() {
+                    let cell = &grid[Line(y)][Column(x)];
+                    if cell.flags.intersects(Flags::WIDE_CHAR_SPACER | Flags::LEADING_WIDE_CHAR_SPACER) {
+                        continue;
+                    }
+                    text.push(if cell.c == '\t' { ' ' } else { cell.c });
+                    text.extend(cell.zerowidth().into_iter().flatten());
+                }
+                text.truncate(text.trim_end().len());
+                // `alacritty_terminal` no registra las marcas OSC 133.
+                HistoryLine { text, prompt: false }
+            })
+            .collect()
     }
 
     fn scroll_offset(&self) -> usize {

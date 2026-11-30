@@ -12,6 +12,8 @@ use crossbeam_channel::{Receiver, Sender, at, never, select, unbounded};
 use tty_pty::{Command, Pty};
 use tty_vt::{Frame, Modes, Size, VtEngine};
 
+use crate::search::{matching_rows, pick, scroll_delta};
+
 /// Como mucho se publica una pantalla en este intervalo: preparar una tras cada
 /// lectura del PTY (unos 1 KiB en macOS) costaba más que analizar la salida.
 const FRAME_INTERVAL: Duration = Duration::from_millis(8);
@@ -24,11 +26,24 @@ pub struct Status {
     pub scroll_offset: usize,
     /// Directorio anunciado por la shell (OSC 7).
     pub cwd: Option<PathBuf>,
+    /// Resultado de la búsqueda en curso.
+    pub found: Option<Found>,
     /// Código de salida cuando el programa terminó.
     pub exited: Option<u32>,
 }
 
+/// Posición dentro de las filas que coinciden.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Found {
+    /// Desde 1; 0 si no hay ninguna.
+    pub current: usize,
+    pub total: usize,
+}
+
 enum Request {
+    Find(String, bool),
+    EndSearch,
+    Prompt(bool),
     Resize(Size),
     Scroll(isize),
     ScrollToBottom,
@@ -82,6 +97,7 @@ impl Session {
             replies: input.clone(),
             shared: Arc::clone(&shared),
             frame: Frame::default(),
+            search: None,
             wake,
         };
         thread::Builder::new().name("vt".into()).spawn(move || match make(size) {
@@ -98,6 +114,21 @@ impl Session {
     /// Estado publicado, sin copiar la pantalla.
     pub fn status(&self) -> Status {
         lock(&self.shared).status.clone()
+    }
+
+    /// Busca en el historial: con el mismo texto avanza hacia atrás (`older`) o
+    /// hacia delante; con otro empieza por la coincidencia más reciente.
+    pub fn find(&self, query: &str, older: bool) {
+        let _ = self.requests.send(Request::Find(query.to_owned(), older));
+    }
+
+    pub fn end_search(&self) {
+        let _ = self.requests.send(Request::EndSearch);
+    }
+
+    /// Salta a la orden anterior o siguiente marcada por la shell (OSC 133).
+    pub fn jump_to_prompt(&self, older: bool) {
+        let _ = self.requests.send(Request::Prompt(older));
     }
 
     /// Pregunta en el momento si hay un programa en primer plano además de la shell:
@@ -176,7 +207,15 @@ struct Worker<W> {
     replies: mpsc::Sender<Vec<u8>>,
     shared: Arc<Mutex<Shared>>,
     frame: Frame,
+    search: Option<Search>,
     wake: W,
+}
+
+struct Search {
+    query: String,
+    /// Fila elegida, contada desde la más antigua.
+    row: Option<usize>,
+    found: Found,
 }
 
 impl<W: Fn()> Worker<W> {
@@ -187,6 +226,7 @@ impl<W: Fn()> Worker<W> {
             modes: engine.modes(),
             scroll_offset: engine.scroll_offset(),
             cwd: engine.working_dir().and_then(|d| local_path(&d)),
+            found: self.search.as_ref().map(|s| s.found),
             exited,
         };
         let mut shared = lock(&self.shared);
@@ -218,9 +258,52 @@ impl<W: Fn()> Worker<W> {
             }
             Request::Scroll(delta) => engine.scroll(delta),
             Request::ScrollToBottom => engine.scroll_to_bottom(),
+            Request::Find(query, older) => self.find(engine, query, older),
+            Request::EndSearch => {
+                self.search = None;
+                engine.scroll_to_bottom();
+            }
+            Request::Prompt(older) => self.jump(engine, older),
             Request::Busy(reply) => {
                 let _ = reply.send(self.pty.busy());
             }
+        }
+    }
+
+    fn find(&mut self, engine: &mut dyn VtEngine, query: String, older: bool) {
+        let history = engine.history();
+        let rows = matching_rows(&history, &query);
+        let previous = self.search.as_ref().filter(|s| s.query == query).and_then(|s| s.row);
+        let row = pick(&rows, previous, older);
+        let current = row.and_then(|r| rows.iter().position(|&x| x == r)).map_or(0, |i| i + 1);
+        match row {
+            Some(row) => {
+                let visible = self.frame.rows.len();
+                let delta = scroll_delta(history.len(), visible, engine.scroll_offset(), row, visible / 2);
+                engine.scroll(delta);
+            }
+            None => engine.scroll_to_bottom(),
+        }
+        self.search = Some(Search { query, row, found: Found { current, total: rows.len() } });
+    }
+
+    fn jump(&mut self, engine: &mut dyn VtEngine, older: bool) {
+        let history = engine.history();
+        let prompts: Vec<usize> = history.iter().enumerate().filter(|(_, l)| l.prompt).map(|(i, _)| i).collect();
+        let top = history.len().saturating_sub(self.frame.rows.len() + engine.scroll_offset());
+        // Aquí no se da la vuelta: más allá de la última orden se vuelve al final.
+        let target = if older {
+            prompts.iter().rev().find(|&&r| r < top)
+        } else {
+            prompts.iter().find(|&&r| r > top)
+        };
+        match target {
+            Some(&row) => {
+                let delta = scroll_delta(history.len(), self.frame.rows.len(), engine.scroll_offset(), row, 0);
+                engine.scroll(delta);
+            }
+            None if !older => engine.scroll_to_bottom(),
+            None => {}
         }
     }
 

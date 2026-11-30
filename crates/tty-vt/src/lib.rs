@@ -102,6 +102,14 @@ pub struct Modes {
     pub focus_events: bool,
 }
 
+/// Una fila del historial o de la pantalla, sin espacios finales.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct HistoryLine {
+    pub text: String,
+    /// La shell marcó aquí el inicio de una orden (OSC 133).
+    pub prompt: bool,
+}
+
 /// Motor VT. No exige `Send`: cada sesión lo mantiene en su propio hilo.
 pub trait VtEngine {
     fn name(&self) -> &'static str;
@@ -122,4 +130,6 @@ pub trait VtEngine {
     fn scroll_to_bottom(&mut self);
     /// Líneas entre la vista y el final; 0 si se sigue la salida.
     fn scroll_offset(&self) -> usize;
+    /// Historial y pantalla activa, de la fila más antigua a la última.
+    fn history(&self) -> Vec<HistoryLine>;
 }

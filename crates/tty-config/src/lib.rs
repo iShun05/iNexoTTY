@@ -44,9 +44,9 @@ impl Default for Font {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Deserialize)]
-#[serde(default, deny_unknown_fields)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Theme {
+    pub name: &'static str,
     pub background: Rgb,
     pub foreground: Rgb,
     pub cursor: Rgb,
@@ -55,20 +55,89 @@ pub struct Theme {
     pub palette: [Rgb; 16],
 }
 
-impl Default for Theme {
-    fn default() -> Self {
-        let rgb = |n: u32| Rgb((n >> 16) as u8, (n >> 8) as u8, n as u8);
-        Self {
-            background: rgb(0x000000),
-            foreground: rgb(0xe6e6e6),
-            cursor: rgb(0x9ee6c8),
-            selection: rgb(0x264f78),
-            palette: [
+/// Nombres de los temas incluidos; todos sobre fondo negro.
+pub const THEMES: [&str; 5] = ["inexo", "gris", "polar", "ambar", "contraste"];
+
+const fn rgb(n: u32) -> Rgb {
+    Rgb((n >> 16) as u8, (n >> 8) as u8, n as u8)
+}
+
+impl Theme {
+    pub fn preset(name: &str) -> Option<Self> {
+        // Texto, cursor, selección y los 16 colores ANSI.
+        let (name, foreground, cursor, selection, palette): (&'static str, u32, u32, u32, [u32; 16]) = match name {
+            "inexo" => ("inexo", 0xe6e6e6, 0x9ee6c8, 0x264f78, [
                 0x000000, 0xcd3131, 0x0dbc79, 0xe5e510, 0x2472c8, 0xbc3fbc, 0x11a8cd, 0xe5e5e5,
                 0x666666, 0xf14c4c, 0x23d18b, 0xf5f543, 0x3b8eea, 0xd670d6, 0x29b8db, 0xffffff,
-            ]
-            .map(rgb),
-        }
+            ]),
+            "gris" => ("gris", 0xd0d0d0, 0xffffff, 0x404040, [
+                0x000000, 0xc47a7a, 0x8faf8f, 0xc9b98a, 0x8a9fc0, 0xb095b8, 0x8ab5b5, 0xd0d0d0,
+                0x707070, 0xe09a9a, 0xaecbae, 0xe3d3a6, 0xa8bcdc, 0xccb1d4, 0xa8d1d1, 0xffffff,
+            ]),
+            "polar" => ("polar", 0xd8dee9, 0x88c0d0, 0x434c5e, [
+                0x3b4252, 0xbf616a, 0xa3be8c, 0xebcb8b, 0x81a1c1, 0xb48ead, 0x88c0d0, 0xe5e9f0,
+                0x4c566a, 0xd08770, 0xb5d19c, 0xf2d9a0, 0x8fb4d8, 0xc79fc0, 0x8fbcbb, 0xeceff4,
+            ]),
+            "ambar" => ("ambar", 0xffb000, 0xffd060, 0x5a3d00, [
+                0x000000, 0xe0602a, 0xc8a000, 0xffcc33, 0xa87000, 0xd08030, 0xe0a840, 0xffc050,
+                0x7a5500, 0xff7a40, 0xe0bc20, 0xffdd66, 0xc89020, 0xf0a050, 0xffc860, 0xffe0a0,
+            ]),
+            "contraste" => ("contraste", 0xffffff, 0xffff00, 0x0050c0, [
+                0x000000, 0xff5f5f, 0x5fff5f, 0xffff5f, 0x6fa8ff, 0xff6fff, 0x5fffff, 0xffffff,
+                0xa0a0a0, 0xff8787, 0x87ff87, 0xffff87, 0x9fc5ff, 0xff9fff, 0x87ffff, 0xffffff,
+            ]),
+            _ => return None,
+        };
+        Some(Self {
+            name,
+            background: rgb(0x000000),
+            foreground: rgb(foreground),
+            cursor: rgb(cursor),
+            selection: rgb(selection),
+            palette: palette.map(rgb),
+        })
+    }
+}
+
+impl Default for Theme {
+    fn default() -> Self {
+        Self::preset(THEMES[0]).expect("el tema por defecto existe")
+    }
+}
+
+impl<'de> Deserialize<'de> for Theme {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        Self::try_from(ThemeFile::deserialize(deserializer)?).map_err(D::Error::custom)
+    }
+}
+
+/// Un tema incluido y, encima, los colores que se quieran cambiar.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ThemeFile {
+    name: Option<String>,
+    background: Option<Rgb>,
+    foreground: Option<Rgb>,
+    cursor: Option<Rgb>,
+    selection: Option<Rgb>,
+    palette: Option<[Rgb; 16]>,
+}
+
+impl TryFrom<ThemeFile> for Theme {
+    type Error = String;
+
+    fn try_from(file: ThemeFile) -> Result<Self, Self::Error> {
+        let name = file.name.as_deref().unwrap_or(THEMES[0]);
+        let base = Self::preset(name)
+            .ok_or_else(|| format!("tema desconocido «{name}»: usa {}", THEMES.join(", ")))?;
+        Ok(Self {
+            name: base.name,
+            background: file.background.unwrap_or(base.background),
+            foreground: file.foreground.unwrap_or(base.foreground),
+            cursor: file.cursor.unwrap_or(base.cursor),
+            selection: file.selection.unwrap_or(base.selection),
+            palette: file.palette.unwrap_or(base.palette),
+        })
     }
 }
 
@@ -113,6 +182,7 @@ pub const TEMPLATE: &str = r##"# Configuración de iNexoTTY. Se aplica al guarda
 # size = 14.0
 
 [theme]
+# name = "inexo"                     # inexo, gris, polar, ambar, contraste
 # background = "#000000"
 # foreground = "#e6e6e6"
 # cursor = "#9ee6c8"
@@ -186,6 +256,19 @@ mod tests {
         let c = parse("scrollback = 5\n[font]\nsize = 18\n[theme]\ncursor = \"#ff0000\"").unwrap();
         assert_eq!((c.scrollback, c.font.size, c.theme.cursor), (5, 18.0, Rgb(255, 0, 0)));
         assert_eq!(c.font.family, "Menlo");
+    }
+
+    #[test]
+    fn temas_incluidos_y_ajustados() {
+        for name in THEMES {
+            let theme = Theme::preset(name).unwrap();
+            assert_eq!((theme.name, theme.background), (name, Rgb(0, 0, 0)));
+        }
+        let c = parse("[theme]\nname = \"polar\"\ncursor = \"#010203\"").unwrap();
+        assert_eq!(c.theme.cursor, Rgb(1, 2, 3));
+        assert_eq!(c.theme.foreground, Theme::preset("polar").unwrap().foreground);
+        assert!(parse("[theme]\nname = \"rosa\"").unwrap_err().contains("tema desconocido"));
+        assert!(parse("[theme]\ncolor = 1").is_err());
     }
 
     #[test]

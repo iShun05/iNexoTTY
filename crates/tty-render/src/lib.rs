@@ -28,6 +28,8 @@ pub struct Pane<'a> {
     pub frame: &'a Frame,
     /// Celda seleccionada.
     pub selected: Option<&'a dyn Fn(u16, u16) -> bool>,
+    /// Coincidencias de búsqueda: fila y columnas primera y última.
+    pub marks: &'a [(u16, u16, u16)],
     /// Con foco se rellena el cursor; sin él solo su contorno.
     pub focused: bool,
     /// Texto que se está componiendo con el método de entrada.
@@ -314,6 +316,11 @@ impl GridRenderer {
                     below.push(self.rect(size, [px, py, width, ch], self.theme.selection, 0.75));
                 }
             }
+        }
+        for &(row, first, last) in pane.marks {
+            let (x0, y) = at(usize::from(first), usize::from(row));
+            let x1 = at(usize::from(last) + 1, usize::from(row)).0;
+            below.push(self.rect(size, [x0.round(), y, x1.round() - x0.round(), ch], Rgb(0x8a, 0x66, 0x00), 0.85));
         }
         let cursor = pane.frame.cursor;
         if cursor.visible && pane.preedit.is_empty() {

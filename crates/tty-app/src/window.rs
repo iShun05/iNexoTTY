@@ -9,11 +9,12 @@ use std::{
     time::{Duration, Instant},
 };
 
-use tty_config::Config;
+use tty_config::{Config, THEMES, Theme};
 use tty_core::{
     input::{Key, MouseAction, MouseButton as Button, Mods, encode_key, encode_mouse, encode_paste, paste_needs_confirmation},
     layout::{Axis, Closed, Direction, PaneId, Rect, Workspace},
     palette::{Action, Palette},
+    search::columns_in_row,
     selection::{Point, Selector},
     session::{Session, Status},
 };
@@ -93,6 +94,10 @@ pub struct App {
     workspace: Workspace,
     panes: HashMap<PaneId, PaneState>,
     palette: Option<Palette>,
+    /// Búsqueda abierta: panel y texto.
+    search: Option<(PaneId, String)>,
+    /// Tema elegido desde la paleta; se olvida al recargar la configuración.
+    theme_choice: Option<usize>,
     modifiers: ModifiersState,
     focused: bool,
     preedit: String,
@@ -131,6 +136,8 @@ impl App {
             workspace: Workspace::default(),
             panes: HashMap::new(),
             palette: None,
+            search: None,
+            theme_choice: None,
             modifiers: ModifiersState::empty(),
             focused: true,
             preedit: String::new(),
@@ -174,6 +181,12 @@ impl App {
         font
     }
 
+    fn theme(&self) -> Theme {
+        self.theme_choice
+            .and_then(|i| Theme::preset(THEMES[i % THEMES.len()]))
+            .unwrap_or_else(|| self.config.theme.clone())
+    }
+
     fn init(&mut self, event_loop: &ActiveEventLoop) -> Result<State, Box<dyn Error>> {
         let attributes = Window::default_attributes()
             .with_title("iNexoTTY")
@@ -206,7 +219,7 @@ impl App {
             config.format,
             fonts,
             self.font(),
-            self.config.theme.clone(),
+            self.theme(),
             window.scale_factor() as f32,
         );
         if let Some(path) = &self.config_path {
@@ -263,7 +276,7 @@ impl App {
     }
 
     fn reconfigure(&mut self) {
-        let (font, theme) = (self.font(), self.config.theme.clone());
+        let (font, theme) = (self.font(), self.theme());
         if let Some(state) = &mut self.state {
             state.gpu.renderer.configure(font, theme, state.window.scale_factor() as f32);
         }
@@ -276,6 +289,7 @@ impl App {
             Ok(config) => {
                 self.config = config;
                 self.config_error = None;
+                self.theme_choice = None;
                 if let Some(state) = &self.state {
                     self.apply_option_key(&state.window);
                 }
@@ -398,6 +412,7 @@ impl App {
     }
 
     fn report_focus_change(&mut self) {
+        self.close_search();
         self.preedit.clear();
         self.pending_paste = None;
         self.redraw();
@@ -455,6 +470,71 @@ impl App {
                 self.reconfigure();
             }
             Action::OpenConfig => self.open_config(),
+            Action::Search => {
+                if let Some(id) = self.workspace.focused()
+                    && self.search.as_ref().is_none_or(|s| s.0 != id)
+                {
+                    self.close_search();
+                    self.search = Some((id, String::new()));
+                    self.redraw();
+                }
+            }
+            Action::PreviousPrompt | Action::NextPrompt => {
+                if let Some(pane) = self.focused_pane() {
+                    pane.session.jump_to_prompt(action == Action::PreviousPrompt);
+                }
+            }
+            Action::NextTheme => {
+                let current = THEMES.iter().position(|&n| n == self.theme().name).unwrap_or(0);
+                self.theme_choice = Some((current + 1) % THEMES.len());
+                self.reconfigure();
+            }
+        }
+    }
+
+    fn close_search(&mut self) {
+        if let Some((id, _)) = self.search.take() {
+            if let Some(pane) = self.panes.get(&id) {
+                pane.session.end_search();
+            }
+            self.redraw();
+        }
+    }
+
+    /// Cambia el texto buscado y vuelve a buscar.
+    fn edit_search(&mut self, change: impl FnOnce(&mut String)) {
+        let Some((id, query)) = &mut self.search else { return };
+        change(query);
+        if let Some(pane) = self.panes.get(id) {
+            if query.is_empty() {
+                pane.session.end_search();
+            } else {
+                pane.session.find(query, true);
+            }
+        }
+        self.redraw();
+    }
+
+    fn search_key(&mut self, event: &KeyEvent) {
+        match &event.logical_key {
+            WKey::Named(NamedKey::Escape) => self.close_search(),
+            WKey::Named(NamedKey::Enter) => {
+                let older = !self.modifiers.shift_key();
+                if let Some((id, query)) = &self.search
+                    && !query.is_empty()
+                    && let Some(pane) = self.panes.get(id)
+                {
+                    pane.session.find(query, older);
+                }
+            }
+            WKey::Named(NamedKey::Backspace) => self.edit_search(|q| {
+                q.pop();
+            }),
+            _ => {
+                if let Some(text) = event.text.as_ref().filter(|t| t.chars().all(|c| !c.is_control())) {
+                    self.edit_search(|q| q.push_str(text));
+                }
+            }
         }
     }
 
@@ -543,7 +623,13 @@ impl App {
             PhysicalKey::Code(KeyCode::BracketRight) if shift => return Some(Some(Action::NextTab)),
             _ => {}
         }
+        match event.logical_key {
+            WKey::Named(NamedKey::ArrowUp) => return Some(Some(Action::PreviousPrompt)),
+            WKey::Named(NamedKey::ArrowDown) => return Some(Some(Action::NextPrompt)),
+            _ => {}
+        }
         Some(match keys::character(&event.key_without_modifiers()).map(|c| c.to_ascii_lowercase()) {
+            Some('f') => Some(Action::Search),
             Some('t') => Some(Action::NewTab),
             Some('d') if shift => Some(Action::SplitDown),
             Some('d') => Some(Action::SplitRight),
@@ -630,6 +716,10 @@ impl App {
         }
         // Mientras se compone texto, las teclas son del método de entrada.
         if !self.preedit.is_empty() {
+            return;
+        }
+        if self.search.is_some() {
+            self.search_key(&event);
             return;
         }
         let mods = self.mods();
@@ -852,6 +942,16 @@ impl App {
                 return Some("Hay un programa en marcha. Repite la orden para cerrar.".into());
             }
         }
+        if let Some((_, query)) = self.search.as_ref().filter(|s| s.0 == id) {
+            let found = self.panes.get(&id).and_then(|p| p.status.found);
+            let result = match found {
+                _ if query.is_empty() => String::new(),
+                Some(f) if f.total == 0 => "sin resultados".into(),
+                Some(f) => format!("{}/{}", f.current, f.total),
+                None => "…".into(),
+            };
+            return Some(format!("Buscar: {query}▏  {result}   ⏎ anterior · ⇧⏎ siguiente · Esc"));
+        }
         if !focused {
             return None;
         }
@@ -895,11 +995,25 @@ impl App {
                 move |col, row| selection.is_some_and(|s| s.contains(Point { row, col }))
             })
             .collect();
+        let marks: Vec<Vec<(u16, u16, u16)>> = visible
+            .iter()
+            .map(|id| {
+                let query = self.search.as_ref().filter(|s| s.0 == *id).map(|s| s.1.as_str());
+                let Some((query, pane)) = query.zip(self.panes.get(id)) else { return Vec::new() };
+                pane.frame
+                    .rows
+                    .iter()
+                    .enumerate()
+                    .flat_map(|(y, row)| columns_in_row(row, query).into_iter().map(move |(a, b)| (y as u16, a, b)))
+                    .collect()
+            })
+            .collect();
         let panes: Vec<tty_render::Pane<'_>> = visible
             .iter()
             .zip(&selections)
             .zip(&banners)
-            .filter_map(|((id, selected), banner)| {
+            .zip(&marks)
+            .filter_map(|(((id, selected), banner), marks)| {
                 let pane = self.panes.get(id)?;
                 let has_focus = Some(*id) == focused_id;
                 Some(tty_render::Pane {
@@ -907,6 +1021,7 @@ impl App {
                     area: pane.area,
                     frame: &pane.frame,
                     selected: Some(selected),
+                    marks,
                     focused: self.focused && has_focus && self.palette.is_none(),
                     preedit: if has_focus && self.palette.is_none() { &self.preedit } else { "" },
                     banner: banner.as_deref(),
@@ -1056,6 +1171,7 @@ impl ApplicationHandler<Event> for App {
                 self.preedit.clear();
                 match &mut self.palette {
                     Some(palette) => palette.edit(|q| q.push_str(&text)),
+                    None if self.search.is_some() => self.edit_search(|q| q.push_str(&text)),
                     None => self.send(text.into_bytes()),
                 }
                 self.redraw();

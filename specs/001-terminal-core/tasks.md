@@ -27,8 +27,8 @@
 ## Fase 2 · Completa y multiplataforma
 - [x] T019 [US2] Árbol de paneles y pestañas
 - [x] T020 [US2] Atajos y paleta de comandos
-- [ ] T021 [P] [US2] Búsqueda y navegación por comandos (OSC 133/7) — hecho solo el directorio (OSC 7)
-- [ ] T022 [P] [US2] Temas y recarga en caliente
+- [x] T021 [P] [US2] Búsqueda y navegación por comandos (OSC 133/7) 
+- [x] T022 [P] [US2] Temas y recarga en caliente
 - [ ] T023 [P] Linux (Wayland y X11) y empaquetado
 - [ ] T024 [P] Windows (ConPTY, PowerShell, instalador)
 - [ ] T025 Matriz TUI en las tres plataformas
