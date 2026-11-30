@@ -206,6 +206,7 @@ pub struct GridRenderer {
     cell: (f32, f32),
     stale: bool,
     animations: bool,
+    opacity: f32,
     /// Posición animada del cursor de cada panel, relativa a su rejilla.
     cursors: HashMap<PaneId, (Tween, Tween)>,
     ui_cache: HashMap<(String, u32, bool, Rgb, u32), Rc<Text>>,
@@ -245,11 +246,17 @@ impl GridRenderer {
             stale: true,
             symbols: HashMap::new(),
             animations: true,
+            opacity: 1.0,
             cursors: HashMap::new(),
             ui_cache: HashMap::new(),
         };
         renderer.measure();
         renderer
+    }
+
+    /// Opacidad del marco y de la superficie; el texto y las celdas con color no cambian.
+    pub fn set_opacity(&mut self, opacity: f32) {
+        self.opacity = opacity.clamp(0.0, 1.0);
     }
 
     /// Cambia fuente, tema o escala; obliga a componer todo de nuevo.
@@ -616,7 +623,7 @@ impl GridRenderer {
         self.draw_sidebar(layout, &scene.sidebar, &scene.hover, &mut base);
         self.draw_titlebar(layout, scene.tabs, scene.active_tab, scene.highlight, &scene.hover, &mut base);
         let radius = (SURFACE_RADIUS * scale).round();
-        base.shapes.push(self.panel(content, tokens.surface, 1.0, radius, tokens.ink, 0.07));
+        base.shapes.push(self.panel(content, tokens.surface, self.opacity, radius, tokens.ink, 0.07));
 
         let split = scene.panes.len() > 1;
         for pane in scene.panes {
@@ -705,7 +712,7 @@ impl GridRenderer {
             r: f64::from(self.channel(tokens.chrome.0)),
             g: f64::from(self.channel(tokens.chrome.1)),
             b: f64::from(self.channel(tokens.chrome.2)),
-            a: 1.0,
+            a: f64::from(self.opacity),
         };
         let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
         {

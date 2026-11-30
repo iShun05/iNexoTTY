@@ -262,7 +262,10 @@ impl GridRenderer {
     /// `highlight` es la píldora de la pestaña activa, que puede estar a medio camino.
     pub(crate) fn draw_titlebar(&mut self, layout: &Layout, tabs: &[TabLabel], active: usize, highlight: Rect, hover: &Hover, layer: &mut Layer) {
         let t = self.tokens();
-        layer.shapes.push(self.fill(layout.titlebar, t.chrome, 1.0, 0.0));
+        // Con fondo translúcido el marco ya lo pone el borrado.
+        if self.opacity >= 1.0 {
+            layer.shapes.push(self.fill(layout.titlebar, t.chrome, 1.0, 0.0));
+        }
         let clip = layout.titlebar;
         let radius = self.pt(7.0);
 

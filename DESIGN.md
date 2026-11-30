@@ -26,6 +26,9 @@ Radios: control 7 · fila 9 · superficie 12 · flotante 14 · píldora completa
 ## Tipografía
 Interfaz con la fuente del sistema: 15 entrada, 13 filas, 12 controles, 11 metadatos. Terminal con la fuente monoespaciada elegida.
 
+## Translucidez
+Opcional y desactivada: marco y superficie comparten la opacidad elegida (la superficie queda algo más sólida), con desenfoque a petición. Texto, celdas con color y paneles flotantes no cambian.
+
 ## Movimiento
 | Qué | Duración |
 |---|---|

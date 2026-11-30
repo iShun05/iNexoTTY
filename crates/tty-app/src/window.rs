@@ -71,6 +71,8 @@ pub enum Event {
     Session(PaneId),
     /// El archivo de configuración cambió.
     Config,
+    /// Se pulsó el atajo global.
+    Hotkey,
     /// Otra app pide abrir una carpeta.
     OpenRequest,
     /// Terminó la lectura de los registros de uso.
@@ -83,6 +85,7 @@ struct Gpu {
     surface: wgpu::Surface<'static>,
     config: wgpu::SurfaceConfiguration,
     renderer: GridRenderer,
+    alpha_modes: Vec<wgpu::CompositeAlphaMode>,
 }
 
 struct State {
@@ -218,6 +221,8 @@ pub struct App {
     dossiers_at: Option<Instant>,
     // Mantiene vivo el observador de peticiones de apertura.
     _requests: Option<Box<dyn std::any::Any>>,
+    #[cfg(target_os = "macos")]
+    hotkey: crate::hotkey::Global,
 }
 
 impl App {
@@ -290,6 +295,8 @@ impl App {
             dossiers: Vec::new(),
             dossiers_at: None,
             _requests: None,
+            #[cfg(target_os = "macos")]
+            hotkey: Default::default(),
         }
     }
 
@@ -335,7 +342,8 @@ impl App {
             .with_title("iNexoTTY")
             .with_inner_size(LogicalSize::new(880.0, 560.0))
             .with_min_inner_size(LogicalSize::new(240.0, 120.0))
-            .with_theme(Some(winit::window::Theme::Dark));
+            .with_theme(Some(winit::window::Theme::Dark))
+            .with_transparent(self.config.opacity < 1.0);
         // La barra de título forma parte de la interfaz: pestañas junto a los botones.
         #[cfg(target_os = "macos")]
         let attributes = {
@@ -382,7 +390,51 @@ impl App {
             .map(|w| Box::new(w) as Box<dyn std::any::Any>);
         }
         window.request_redraw();
-        Ok(State { gpu: Gpu { device, queue, surface, config, renderer }, window })
+        let alpha_modes = surface.get_capabilities(&adapter).alpha_modes;
+        Ok(State { gpu: Gpu { device, queue, surface, config, renderer, alpha_modes }, window })
+    }
+
+    /// Fondo translúcido y desenfoque, si la GPU lo admite.
+    fn apply_look(&mut self) {
+        let (opacity, blur) = (self.config.opacity, self.config.blur);
+        let Some(state) = &mut self.state else { return };
+        let wanted = wgpu::CompositeAlphaMode::PostMultiplied;
+        let translucent = opacity < 1.0 && state.gpu.alpha_modes.contains(&wanted);
+        let mode = if translucent { wanted } else { wgpu::CompositeAlphaMode::Auto };
+        state.window.set_transparent(translucent);
+        state.window.set_blur(translucent && blur);
+        state.gpu.renderer.set_opacity(if translucent { opacity } else { 1.0 });
+        if state.gpu.config.alpha_mode != mode {
+            state.gpu.config.alpha_mode = mode;
+            state.gpu.surface.configure(&state.gpu.device, &state.gpu.config);
+        }
+        state.window.request_redraw();
+    }
+
+    fn apply_hotkey(&mut self) {
+        #[cfg(target_os = "macos")]
+        if self.state.is_some()
+            && let Err(error) = self.hotkey.set(&self.config.hotkey, &self.proxy)
+        {
+            self.config_error = Some(error);
+            self.redraw();
+        }
+    }
+
+    /// Trae la ventana delante o, si ya lo está, oculta la app.
+    fn summon(&mut self, event_loop: &ActiveEventLoop) {
+        let Some(state) = &self.state else { return };
+        #[cfg(target_os = "macos")]
+        if self.focused && state.window.is_visible() != Some(false) {
+            use winit::platform::macos::ActiveEventLoopExtMacOS;
+            event_loop.hide_application();
+            return;
+        }
+        state.window.set_minimized(false);
+        state.window.set_visible(true);
+        state.window.focus_window();
+        #[cfg(not(target_os = "macos"))]
+        let _ = event_loop;
     }
 
     fn apply_option_key(&self, window: &Window) {
@@ -755,6 +807,8 @@ impl App {
                     self.apply_option_key(&state.window);
                 }
                 self.reconfigure();
+                self.apply_look();
+                self.apply_hotkey();
             }
             // Se conserva la configuración anterior.
             Err(error) => {
@@ -2058,6 +2112,8 @@ impl ApplicationHandler<Event> for App {
             }
             self.relayout();
             self.watch_requests();
+            self.apply_look();
+            self.apply_hotkey();
             self.open_requested();
             Ok(())
         });
@@ -2075,6 +2131,7 @@ impl ApplicationHandler<Event> for App {
             Event::Session(id) => self.session_changed(event_loop, id),
             Event::Config => self.reload_config(),
             Event::OpenRequest => self.open_requested(),
+            Event::Hotkey => self.summon(event_loop),
             Event::Usage(rows) => {
                 // Si ya se cerró el panel, el resultado se descarta.
                 if self.usage.is_some() {

@@ -1,5 +1,7 @@
 //! iNexoTTY: una ventana con pestañas y paneles.
 
+#[cfg(target_os = "macos")]
+mod hotkey;
 mod keys;
 #[cfg(target_os = "macos")]
 mod menu;

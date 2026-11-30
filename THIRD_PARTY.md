@@ -60,6 +60,7 @@ Las plantillas de `.specify/` y `.claude/` proceden de GitHub Spec Kit (MIT).
 | foreign-types | 0.5.0 | MIT/Apache-2.0 |
 | foreign-types-macros | 0.2.4 | MIT/Apache-2.0 |
 | foreign-types-shared | 0.3.1 | MIT/Apache-2.0 |
+| global-hotkey | 0.10.0 | Apache-2.0 OR MIT |
 | glow | 0.17.0 | MIT OR Apache-2.0 OR Zlib |
 | glyphon | 0.12.0 | MIT OR Apache-2.0 OR Zlib |
 | gpu-allocator | 0.28.0 | MIT OR Apache-2.0 |
@@ -70,6 +71,8 @@ Las plantillas de `.specify/` y `.claude/` proceden de GitHub Spec Kit (MIT).
 | home | 0.5.12 | MIT OR Apache-2.0 |
 | indexmap | 2.14.2 | Apache-2.0 OR MIT |
 | int-enum | 1.3.0 | MIT OR Apache-2.0 |
+| itoa | 1.0.19 | MIT OR Apache-2.0 |
+| keyboard-types | 0.8.3 | MIT OR Apache-2.0 |
 | khronos-egl | 6.0.0 | MIT/Apache-2.0 |
 | libc | 0.2.191 | MIT OR Apache-2.0 |
 | libghostty-vt | 0.2.2 | MIT OR Apache-2.0 |
@@ -142,6 +145,7 @@ Las plantillas de `.specify/` y `.claude/` proceden de GitHub Spec Kit (MIT).
 | serde | 1.0.229 | MIT OR Apache-2.0 |
 | serde_core | 1.0.229 | MIT OR Apache-2.0 |
 | serde_derive | 1.0.229 | MIT OR Apache-2.0 |
+| serde_json | 1.0.154 | MIT OR Apache-2.0 |
 | serde_spanned | 1.1.3 | MIT OR Apache-2.0 |
 | serial2 | 0.2.39 | BSD-2-Clause OR Apache-2.0 |
 | shell-words | 1.1.1 | MIT/Apache-2.0 |
@@ -197,3 +201,4 @@ Las plantillas de `.specify/` y `.claude/` proceden de GitHub Spec Kit (MIT).
 | zerocopy | 0.8.66 | BSD-2-Clause OR Apache-2.0 OR MIT |
 | zerocopy-derive | 0.8.66 | BSD-2-Clause OR Apache-2.0 OR MIT |
 | zlib-rs | 0.6.9 | Zlib |
+| zmij | 1.0.23 | MIT |

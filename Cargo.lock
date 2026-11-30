@@ -732,6 +732,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "global-hotkey"
+version = "0.10.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "96daa86bdc1413406daee362a835e52c430c2193e5a5c328d1e522be140d1764"
+dependencies = [
+ "crossbeam-channel",
+ "keyboard-types",
+ "objc2 0.6.5",
+ "objc2-app-kit 0.3.2",
+ "once_cell",
+ "thiserror 2.0.21",
+ "windows-sys 0.59.0",
+ "x11rb",
+ "xkeysym",
+]
+
+[[package]]
 name = "glow"
 version = "0.17.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -964,6 +981,16 @@ dependencies = [
  "cfg-if",
  "futures-util",
  "wasm-bindgen",
+]
+
+[[package]]
+name = "keyboard-types"
+version = "0.8.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "0fbe853b403ae61a04233030ae8a79d94975281ed9770a1f9e246732b534b28d"
+dependencies = [
+ "bitflags 2.13.2",
+ "serde",
 ]
 
 [[package]]
@@ -2510,9 +2537,10 @@ dependencies = [
 
 [[package]]
 name = "tty-app"
-version = "0.12.0"
+version = "0.13.0"
 dependencies = [
  "arboard",
+ "global-hotkey",
  "objc2 0.6.5",
  "objc2-app-kit 0.3.2",
  "objc2-foundation 0.3.2",
@@ -2529,7 +2557,7 @@ dependencies = [
 
 [[package]]
 name = "tty-bench"
-version = "0.12.0"
+version = "0.13.0"
 dependencies = [
  "tty-core",
  "tty-pty",
@@ -2540,7 +2568,7 @@ dependencies = [
 
 [[package]]
 name = "tty-config"
-version = "0.12.0"
+version = "0.13.0"
 dependencies = [
  "notify",
  "serde",
@@ -2549,7 +2577,7 @@ dependencies = [
 
 [[package]]
 name = "tty-core"
-version = "0.12.0"
+version = "0.13.0"
 dependencies = [
  "crossbeam-channel",
  "serde",
@@ -2562,7 +2590,7 @@ dependencies = [
 
 [[package]]
 name = "tty-pty"
-version = "0.12.0"
+version = "0.13.0"
 dependencies = [
  "crossbeam-channel",
  "libc",
@@ -2571,7 +2599,7 @@ dependencies = [
 
 [[package]]
 name = "tty-render"
-version = "0.12.0"
+version = "0.13.0"
 dependencies = [
  "glyphon",
  "png",
@@ -2585,11 +2613,11 @@ dependencies = [
 
 [[package]]
 name = "tty-vt"
-version = "0.12.0"
+version = "0.13.0"
 
 [[package]]
 name = "tty-vt-alacritty"
-version = "0.12.0"
+version = "0.13.0"
 dependencies = [
  "alacritty_terminal",
  "tty-vt",
@@ -2597,7 +2625,7 @@ dependencies = [
 
 [[package]]
 name = "tty-vt-ghostty"
-version = "0.12.0"
+version = "0.13.0"
 dependencies = [
  "libghostty-vt",
  "tty-vt",

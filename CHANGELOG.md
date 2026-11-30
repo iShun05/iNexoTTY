@@ -1,5 +1,21 @@
 # Historial de iNexoTTY
 
+## v0.13 — 2026-11-30
+
+**Añadido** (macOS)
+
+- Atajo global opcional (`hotkey`) para mostrar u ocultar la app.
+- Fondo translúcido opcional (`opacity`) con desenfoque (`blur`).
+
+**Límites conocidos**
+
+- El atajo trae la ventana normal; no es una ventana aparte que baje desde arriba.
+- El atajo, el desenfoque y el aspecto translúcido en pantalla no se han probado a mano.
+
+**Archivos y pruebas**
+
+- `crates/tty-app/src/{hotkey,window}.rs`, `tty-render`, `tty-config`. 86 pruebas en macOS, con comprobación de opacidad por píxeles; arranque comprobado con las tres opciones activas.
+
 ## v0.12 — 2026-11-30
 
 **Añadido** (macOS)

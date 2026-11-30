@@ -220,6 +220,33 @@ fn enlace_desplazamiento_y_atencion() {
     }
 }
 
+#[test]
+fn fondo_translucido() {
+    let Some(mut gpu) = Gpu::new() else { return };
+    let text = frame("\x1b[48;2;200;0;0m    \x1b[0m");
+    let layout = Layout::compute(&Input { width: W as f32, height: H as f32, scale: SCALE, sidebar: 0.0, tabs: 1, fullscreen: false, rows: &[], scroll: 0.0 });
+    let c = layout.content;
+    let pane = Pane { id: 1, area: c, frame: &text, selected: None, marks: &[], focused: false, preedit: "", banner: None, link: &[], scroll: None };
+    let tabs = [TabLabel { title: "zsh".into(), agent: None, attention: false }];
+    let scene = Scene { layout: &layout, panes: std::slice::from_ref(&pane), tabs: &tabs, active_tab: 0, highlight: layout.tabs[0], hover: Hover::default(), sidebar: SideView { filter: Filter::All, query: "", searching: false, pulse: 0.0 }, palette: None, fade: 0.0 };
+    for (opacity, name) in [(1.0, "opaco"), (0.7, "translucido")] {
+        gpu.renderer.set_opacity(opacity);
+        let image = gpu.draw(&scene, name);
+        let alpha = |x: f32, y: f32| image.0[(y as usize * W as usize + x as usize) * 4 + 3];
+        let (cw, ch) = gpu.renderer.cell_size();
+        let margin = gpu.renderer.margin();
+        let frame_edge = alpha(W as f32 - 3.0, H as f32 / 2.0);
+        let surface = alpha(c.x + c.w / 2.0, c.y + c.h / 2.0);
+        assert_eq!(alpha(c.x + margin + cw, c.y + margin + ch / 2.0), 255, "una celda con color sigue opaca");
+        if opacity == 1.0 {
+            assert_eq!((frame_edge, surface), (255, 255));
+        } else {
+            assert!(frame_edge.abs_diff(178) < 4, "{frame_edge}");
+            assert!(surface > frame_edge && surface < 250, "{surface}");
+        }
+    }
+}
+
 /// Escena con datos de ejemplo para la imagen del README (solo con `INEXOTTY_PNG_DIR`).
 #[test]
 fn captura_de_ejemplo() {

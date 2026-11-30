@@ -159,6 +159,12 @@ pub struct Config {
     pub restore_session: bool,
     /// Los agentes abiertos desde iNexoTTY tocan la campana cuando necesitan atención.
     pub agent_bell: bool,
+    /// Atajo para mostrar u ocultar la app desde cualquier sitio; vacío, ninguno.
+    pub hotkey: String,
+    /// Opacidad del fondo, de 0.5 a 1 (opaco).
+    pub opacity: f32,
+    /// Desenfoca lo que hay detrás cuando el fondo es translúcido.
+    pub blur: bool,
 }
 
 impl Default for Config {
@@ -173,6 +179,9 @@ impl Default for Config {
             shell: Vec::new(),
             restore_session: true,
             agent_bell: true,
+            hotkey: String::new(),
+            opacity: 1.0,
+            blur: false,
         }
     }
 }
@@ -187,6 +196,9 @@ pub const TEMPLATE: &str = r##"# Configuración de iNexoTTY. Se aplica al guarda
 # animations = true
 # restore_session = true              # recupera pestañas y carpetas al abrir
 # agent_bell = true                   # Claude Code avisa con la campana si se abre desde aquí
+# hotkey = "control+Backquote"        # mostrar u ocultar desde cualquier app
+# opacity = 1.0                       # de 0.5 a 1; fondo translúcido
+# blur = false                        # desenfoque con fondo translúcido
 # shell = ["/bin/zsh", "-l"]          # solo en ventanas nuevas
 
 [font]
@@ -205,6 +217,9 @@ pub fn parse(text: &str) -> Result<Config, String> {
     let config: Config = toml::from_str(text).map_err(|e| e.to_string())?;
     if !(6.0..=96.0).contains(&config.font.size) {
         return Err("font.size debe estar entre 6 y 96".into());
+    }
+    if !(0.5..=1.0).contains(&config.opacity) {
+        return Err("opacity debe estar entre 0.5 y 1".into());
     }
     if config.scrollback > 1_000_000 {
         return Err("scrollback no puede superar 1000000".into());
@@ -260,6 +275,13 @@ pub fn watch(path: &Path, changed: impl Fn() + Send + 'static) -> Option<notify:
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn opacidad_con_limites() {
+        assert_eq!(parse("opacity = 0.8").unwrap().opacity, 0.8);
+        assert!(parse("opacity = 0.2").is_err() && parse("opacity = 1.5").is_err() && parse("opacity = nan").is_err());
+        assert_eq!(parse("").unwrap().hotkey, "");
+    }
 
     #[test]
     fn por_defecto_y_parcial() {
