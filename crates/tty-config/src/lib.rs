@@ -8,7 +8,7 @@ use std::{
 use notify::{RecursiveMode, Watcher};
 use serde::{Deserialize, Deserializer, de::Error as _};
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct Rgb(pub u8, pub u8, pub u8);
 
 impl FromStr for Rgb {
@@ -151,6 +151,8 @@ pub struct Config {
     /// `true`: la tecla Opción actúa como Alt y deja de escribir símbolos.
     pub option_as_alt: bool,
     pub confirm_multiline_paste: bool,
+    /// Transiciones de la interfaz (se apagan solas si macOS pide reducir movimiento).
+    pub animations: bool,
     /// Programa en lugar de tu shell; vacío usa la shell de acceso.
     pub shell: Vec<String>,
 }
@@ -163,6 +165,7 @@ impl Default for Config {
             scrollback: 10_000,
             option_as_alt: false,
             confirm_multiline_paste: true,
+            animations: true,
             shell: Vec::new(),
         }
     }
@@ -175,6 +178,7 @@ pub const TEMPLATE: &str = r##"# Configuración de iNexoTTY. Se aplica al guarda
 # scrollback = 10000                 # solo en ventanas nuevas
 # option_as_alt = false
 # confirm_multiline_paste = true
+# animations = true
 # shell = ["/bin/zsh", "-l"]          # solo en ventanas nuevas
 
 [font]

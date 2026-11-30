@@ -12,6 +12,8 @@ use std::{
 use tty_config::{Config, THEMES, Theme};
 use tty_core::{
     agents::{self, Agent, Entry, Filter, Row as SideRow, State as AgentState},
+    chrome::{self, Hit, Layout},
+    motion::Tween,
     environment::inherited_to_remove,
     input::{Key, MouseAction, MouseButton as Button, Mods, encode_key, encode_mouse, encode_paste, paste_needs_confirmation},
     layout::{Axis, Closed, Direction, PaneId, Rect, Workspace},
@@ -21,7 +23,7 @@ use tty_core::{
     session::{Session, Status},
 };
 use tty_pty::Command;
-use tty_render::{Fonts, GridRenderer, Scene, Sidebar, TabLabel};
+use tty_render::{Fonts, GridRenderer, Hover, Scene, SideView, TabLabel};
 use tty_vt::{Frame, MouseMode, Size};
 use tty_vt_ghostty::GhosttyEngine;
 use winit::{
@@ -44,6 +46,13 @@ const MIN_SPLIT_COLS: u16 = 20;
 const MIN_SPLIT_ROWS: u16 = 6;
 /// Retraso entre comprobaciones del programa en primer plano de cada panel.
 const POLL: Duration = Duration::from_secs(1);
+/// Cadencia del latido de los agentes que trabajan, y su periodo.
+const PULSE_FRAME: Duration = Duration::from_millis(50);
+const PULSE_PERIOD: f32 = 1.6;
+const SIDEBAR_TIME: u64 = 220;
+const TAB_TIME: u64 = 180;
+const PALETTE_TIME: u64 = 160;
+const HOVER_TIME: u64 = 100;
 
 #[derive(Debug)]
 pub enum Event {
@@ -86,7 +95,33 @@ struct PaneState {
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Closing {
     Pane(PaneId),
+    /// Pestaña, identificada por su primer panel.
+    Tab(PaneId),
     Window,
+}
+
+/// Transiciones de la interfaz.
+struct Motion {
+    sidebar: Tween,
+    palette: Tween,
+    tab_x: Tween,
+    tab_w: Tween,
+    /// Velo sobre el contenido al cambiar de pestaña.
+    fade: Tween,
+    leaving: Option<(Hit, Tween)>,
+}
+
+impl Default for Motion {
+    fn default() -> Self {
+        Self {
+            sidebar: Tween::still(0.0),
+            palette: Tween::still(0.0),
+            tab_x: Tween::still(-1.0),
+            tab_w: Tween::still(0.0),
+            fade: Tween::still(0.0),
+            leaving: None,
+        }
+    }
 }
 
 pub struct App {
@@ -113,7 +148,15 @@ pub struct App {
     filter: Filter,
     side_query: String,
     side_searching: bool,
-    side_scroll: usize,
+    /// Desplazamiento de la barra lateral, en píxeles.
+    side_scroll: f32,
+    motion: Motion,
+    /// El sistema pide reducir el movimiento.
+    reduce_motion: bool,
+    hover: Option<Hit>,
+    /// Último clic en el hueco de la barra de título (doble clic: ampliar).
+    titlebar_click: Option<Instant>,
+    next_pulse: Option<Instant>,
     installed: Vec<Agent>,
     home: PathBuf,
     /// Próxima comprobación de agentes; sin barra ni salida reciente no hay ninguna.
@@ -164,7 +207,12 @@ impl App {
             filter: Filter::All,
             side_query: String::new(),
             side_searching: false,
-            side_scroll: 0,
+            side_scroll: 0.0,
+            motion: Motion::default(),
+            reduce_motion: system_reduces_motion(),
+            hover: None,
+            titlebar_click: None,
+            next_pulse: None,
             installed: Agent::ALL.into_iter().filter(|a| a.installed(&directories)).collect(),
             home,
             poll_at: None,
@@ -225,6 +273,15 @@ impl App {
             .with_inner_size(LogicalSize::new(880.0, 560.0))
             .with_min_inner_size(LogicalSize::new(240.0, 120.0))
             .with_theme(Some(winit::window::Theme::Dark));
+        // La barra de título forma parte de la interfaz: pestañas junto a los botones.
+        #[cfg(target_os = "macos")]
+        let attributes = {
+            use winit::platform::macos::WindowAttributesExtMacOS;
+            attributes
+                .with_titlebar_transparent(true)
+                .with_title_hidden(true)
+                .with_fullsize_content_view(true)
+        };
         let window = Arc::new(event_loop.create_window(attributes)?);
         window.set_ime_allowed(true);
         window.set_cursor(CursorIcon::Text);
@@ -281,26 +338,66 @@ impl App {
         }
     }
 
-    /// Ancho de la barra lateral; se oculta sola si la ventana es muy estrecha.
-    fn side_width(&self) -> f32 {
-        let Some(state) = &self.state else { return 0.0 };
-        let width = state.gpu.renderer.sidebar_width();
-        if self.sidebar && (state.window.inner_size().width as f32) > width * 1.6 { width } else { 0.0 }
-    }
-
-    /// Zona de paneles: la ventana menos las barras lateral y de pestañas.
-    fn content_area(&self) -> Option<Rect> {
+    /// Geometría de la interfaz con la barra lateral en el avance indicado.
+    fn layout_at(&self, sidebar: f32, rows: &[SideRow]) -> Option<Layout> {
         let state = self.state.as_ref()?;
         let size = state.window.inner_size();
-        let bar = if self.workspace.tabs.len() > 1 { state.gpu.renderer.tab_bar_height() } else { 0.0 };
-        let left = self.side_width();
-        Some(Rect { x: left, y: bar, w: (size.width as f32 - left).max(1.0), h: (size.height as f32 - bar).max(1.0) })
+        Some(Layout::compute(&chrome::Input {
+            width: size.width as f32,
+            height: size.height as f32,
+            scale: state.window.scale_factor() as f32,
+            sidebar,
+            tabs: self.workspace.tabs.len(),
+            fullscreen: state.window.fullscreen().is_some(),
+            rows,
+            scroll: self.side_scroll,
+        }))
+    }
+
+    /// Lo que se ve ahora mismo: sirve para el ratón.
+    fn current_layout(&self) -> Option<Layout> {
+        let rows = if self.sidebar { self.side_rows() } else { Vec::new() };
+        self.layout_at(self.motion.sidebar.value(Instant::now()), &rows)
+    }
+
+    /// Zona de paneles una vez terminadas las animaciones.
+    fn content_area(&self) -> Option<Rect> {
+        Some(self.layout_at(if self.sidebar { 1.0 } else { 0.0 }, &[])?.content)
+    }
+
+    fn duration(&self, millis: u64) -> Duration {
+        if self.config.animations && !self.reduce_motion { Duration::from_millis(millis) } else { Duration::ZERO }
+    }
+
+    /// Cambia el elemento bajo el puntero; el anterior se desvanece.
+    fn set_hover(&mut self, hover: Option<Hit>) {
+        if hover == self.hover {
+            return;
+        }
+        let duration = self.duration(HOVER_TIME);
+        self.motion.leaving = self.hover.map(|old| {
+            let mut tween = Tween::still(1.0);
+            tween.go(0.0, duration, Instant::now());
+            (old, tween)
+        });
+        self.hover = hover;
+        if let Some(state) = &self.state {
+            state.window.set_cursor(match hover {
+                None => CursorIcon::Text,
+                Some(Hit::Titlebar | Hit::Sidebar) => CursorIcon::Default,
+                Some(Hit::Search) => CursorIcon::Text,
+                Some(_) => CursorIcon::Pointer,
+            });
+        }
+        self.redraw();
     }
 
     /// Coloca los paneles de la pestaña activa y ajusta sus rejillas.
     fn relayout(&mut self) {
         let Some(area) = self.content_area() else { return };
-        let Some(state) = &self.state else { return };
+        let animations = self.config.animations && !self.reduce_motion;
+        let Some(state) = &mut self.state else { return };
+        state.gpu.renderer.set_animations(animations);
         let gap = (state.window.scale_factor() as f32).max(1.0).round();
         for (id, rect) in self.workspace.tab().map(|t| t.layout(area, gap)).unwrap_or_default() {
             let Some(pane) = self.panes.get_mut(&id) else { continue };
@@ -476,7 +573,7 @@ impl App {
 
     /// Hay motivo para volver a mirar: barra visible o un agente que aún trabaja.
     fn needs_poll(&self) -> bool {
-        self.side_width() > 0.0 || self.panes.values().any(|p| p.agent_state == Some(AgentState::Working))
+        self.sidebar || self.panes.values().any(|p| p.agent_state == Some(AgentState::Working))
     }
 
     fn poll_soon(&mut self) {
@@ -519,7 +616,9 @@ impl App {
     fn toggle_sidebar(&mut self) {
         self.sidebar = !self.sidebar;
         self.side_searching = false;
-        self.side_scroll = 0;
+        self.side_scroll = 0.0;
+        let duration = self.duration(SIDEBAR_TIME);
+        self.motion.sidebar.go(if self.sidebar { 1.0 } else { 0.0 }, duration, Instant::now());
         if self.sidebar {
             self.poll_agents();
             self.poll_soon();
@@ -552,23 +651,51 @@ impl App {
         });
     }
 
-    fn sidebar_click(&mut self, position: PhysicalPosition<f64>) {
-        let Some(state) = &self.state else { return };
-        let line = (position.y as f32 / state.gpu.renderer.sidebar_line_height()).max(0.0) as usize + self.side_scroll;
-        let (margin, width) = (state.gpu.renderer.margin(), state.gpu.renderer.sidebar_width());
-        let rows = self.side_rows();
-        let row = agents::row_at(&rows, line).cloned();
-        self.side_searching = matches!(row, Some(SideRow::Search));
-        match row {
-            Some(SideRow::Filters(_)) => {
-                let each = (width - 2.0 * margin) / 3.0;
-                let index = ((position.x as f32 - margin) / each).clamp(0.0, 2.0) as usize;
-                self.filter = Filter::ALL[index];
-                self.side_scroll = 0;
+    /// Cierra todos los paneles de una pestaña.
+    fn close_tab(&mut self, event_loop: &ActiveEventLoop, index: usize) {
+        let Some(panes) = self.workspace.tabs.get(index).map(|t| t.panes()) else { return };
+        let Some(&first) = panes.first() else { return };
+        let busy = panes.iter().any(|id| self.panes.get(id).is_some_and(|p| p.session.busy()));
+        if busy {
+            // El aviso se ve en la pestaña que se quiere cerrar.
+            self.refocus(|w, _| w.select_tab(index));
+            if !self.confirmed(Closing::Tab(first)) {
+                return;
             }
-            Some(SideRow::Session(entry)) => self.go_to(entry.pane),
-            Some(SideRow::Launch(agent)) => self.launch(agent),
-            _ => {}
+        }
+        self.hover = None;
+        for id in panes {
+            self.remove_pane(event_loop, id);
+        }
+    }
+
+    /// Pulsación en la interfaz que rodea a la terminal.
+    fn chrome_click(&mut self, event_loop: &ActiveEventLoop, hit: Hit) {
+        self.side_searching = hit == Hit::Search;
+        match hit {
+            Hit::Toggle => self.toggle_sidebar(),
+            Hit::Tab(index) => self.refocus(|w, _| w.select_tab(index)),
+            Hit::CloseTab(index) => self.close_tab(event_loop, index),
+            Hit::NewTab => self.open(None),
+            Hit::Titlebar => {
+                let Some(state) = &self.state else { return };
+                let double = self.titlebar_click.take().is_some_and(|at| at.elapsed() < Duration::from_millis(400));
+                if double {
+                    state.window.set_maximized(!state.window.is_maximized());
+                } else {
+                    self.titlebar_click = Some(Instant::now());
+                    if let Err(error) = state.window.drag_window() {
+                        eprintln!("no se pudo mover la ventana: {error}");
+                    }
+                }
+            }
+            Hit::Filter(filter) => {
+                self.filter = filter;
+                self.side_scroll = 0.0;
+            }
+            Hit::Session(pane) => self.go_to(pane),
+            Hit::Launch(agent) => self.launch(agent),
+            Hit::Search | Hit::Sidebar | Hit::Content => {}
         }
         self.redraw();
     }
@@ -598,7 +725,7 @@ impl App {
                 }
             }
         }
-        self.side_scroll = 0;
+        self.side_scroll = 0.0;
         self.redraw();
     }
 
@@ -613,7 +740,15 @@ impl App {
     fn refocus(&mut self, change: impl FnOnce(&mut Workspace, Rect)) {
         let Some(area) = self.content_area() else { return };
         let before = self.workspace.focused();
+        let tab = self.workspace.active;
         change(&mut self.workspace, area);
+        if tab != self.workspace.active {
+            let duration = self.duration(TAB_TIME);
+            if !duration.is_zero() {
+                self.motion.fade = Tween::still(0.9);
+                self.motion.fade.go(0.0, duration, Instant::now());
+            }
+        }
         let after = self.workspace.focused();
         if before != after {
             self.report_focus(before, false);
@@ -893,6 +1028,10 @@ impl App {
             && keys::character(&event.key_without_modifiers()).is_some_and(|c| c.eq_ignore_ascii_case(&'p'))
         {
             self.palette = if self.palette.is_some() { None } else { Some(Palette::default()) };
+            self.side_searching = false;
+            self.motion.palette = Tween::still(0.0);
+            let duration = self.duration(PALETTE_TIME);
+            self.motion.palette.go(1.0, duration, Instant::now());
             self.redraw();
             return;
         }
@@ -989,6 +1128,10 @@ impl App {
 
     fn mouse_moved(&mut self, position: PhysicalPosition<f64>) {
         self.mouse = position;
+        if self.mouse_down.is_none() {
+            let hit = self.current_layout().map(|l| l.hit(position.x as f32, position.y as f32));
+            self.set_hover(hit.filter(|h| *h != Hit::Content && self.palette.is_none()));
+        }
         // Un arrastre sigue en el panel donde empezó aunque el puntero salga.
         let Some(id) = self.mouse_down.map(|(_, id)| id).or_else(|| self.pane_at(position)) else { return };
         let Some(cell) = self.cell_in(id, position) else { return };
@@ -1007,7 +1150,7 @@ impl App {
         }
     }
 
-    fn mouse_button(&mut self, pressed: bool, button: MouseButton) {
+    fn mouse_button(&mut self, event_loop: &ActiveEventLoop, pressed: bool, button: MouseButton) {
         let button = match button {
             MouseButton::Left => Button::Left,
             MouseButton::Middle => Button::Middle,
@@ -1020,21 +1163,19 @@ impl App {
                 self.redraw();
                 return;
             }
-            if (position.x as f32) < self.side_width() {
-                self.sidebar_click(position);
+            let hit = self.current_layout().map(|l| l.hit(position.x as f32, position.y as f32));
+            if let Some(hit) = hit.filter(|h| *h != Hit::Content) {
+                if button == Button::Left {
+                    self.chrome_click(event_loop, hit);
+                } else if button == Button::Middle
+                    && let Hit::Tab(index) | Hit::CloseTab(index) = hit
+                {
+                    self.close_tab(event_loop, index);
+                }
                 return;
             }
             if std::mem::take(&mut self.side_searching) {
                 self.redraw();
-            }
-            let tabs = self.workspace.tabs.len();
-            if let Some(area) = self.content_area()
-                && tabs > 1
-                && (position.y as f32) < area.y
-            {
-                let index = GridRenderer::tab_at(position.x as f32 - area.x, area.w, tabs);
-                self.refocus(|w, _| w.select_tab(index));
-                return;
             }
             let Some(id) = self.pane_at(position) else { return };
             self.refocus(|w, _| w.focus(id));
@@ -1065,28 +1206,24 @@ impl App {
         self.redraw();
     }
 
-    fn scroll_sidebar(&mut self, delta: MouseScrollDelta) {
+    fn scroll_sidebar(&mut self, delta: MouseScrollDelta, max: f32) {
         let Some(state) = &self.state else { return };
-        let line = state.gpu.renderer.sidebar_line_height();
-        let visible = (state.window.inner_size().height as f32 / line) as usize;
-        let total: usize = self.side_rows().iter().map(SideRow::lines).sum();
-        let lines = match delta {
-            MouseScrollDelta::LineDelta(_, y) => -y.round() as isize,
-            MouseScrollDelta::PixelDelta(p) => {
-                self.scroll_rest -= p.y / f64::from(line);
-                let whole = self.scroll_rest.trunc();
-                self.scroll_rest -= whole;
-                whole as isize
-            }
+        let step = state.window.scale_factor() as f32 * 36.0;
+        let pixels = match delta {
+            MouseScrollDelta::LineDelta(_, y) => -y * step,
+            MouseScrollDelta::PixelDelta(p) => -p.y as f32,
         };
-        self.side_scroll = self.side_scroll.saturating_add_signed(lines).min(total.saturating_sub(visible));
+        self.side_scroll = (self.side_scroll + pixels).clamp(0.0, max);
         self.redraw();
     }
 
     /// La rueda actúa sobre el panel bajo el puntero.
     fn wheel(&mut self, delta: MouseScrollDelta) {
-        if (self.mouse.x as f32) < self.side_width() {
-            self.scroll_sidebar(delta);
+        let layout = self.current_layout();
+        if layout.as_ref().is_some_and(|l| l.hit(self.mouse.x as f32, self.mouse.y as f32) != Hit::Content) {
+            if let Some(layout) = layout {
+                self.scroll_sidebar(delta, layout.scroll_max);
+            }
             return;
         }
         let Some(id) = self.pane_at(self.mouse) else { return };
@@ -1148,9 +1285,6 @@ impl App {
     }
 
     fn tab_titles(&self) -> Vec<TabLabel> {
-        if self.workspace.tabs.len() < 2 {
-            return Vec::new();
-        }
         self.workspace
             .tabs
             .iter()
@@ -1171,7 +1305,10 @@ impl App {
             return Some(format!("El programa terminó con el código {code}. {close_key} cierra el panel."));
         }
         if let Some((_, what)) = self.pending_close.filter(|(at, _)| at.elapsed() < CONFIRM) {
-            let here = what == Closing::Pane(id) || (what == Closing::Window && focused);
+            let here = match what {
+                Closing::Pane(pane) => pane == id,
+                Closing::Tab(_) | Closing::Window => focused,
+            };
             if here {
                 return Some("Hay un programa en marcha. Repite la orden para cerrar.".into());
             }
@@ -1209,7 +1346,39 @@ impl App {
             .unwrap_or_else(|| "iNexoTTY".into());
         let matches = self.palette.as_ref().map(|p| p.matches()).unwrap_or_default();
         let items: Vec<(&str, &str)> = matches.iter().map(|m| (m.1, m.2)).collect();
-        let side_rows = if self.side_width() > 0.0 { self.side_rows() } else { Vec::new() };
+        let now = Instant::now();
+        let progress = self.motion.sidebar.value(now);
+        let side_rows = if progress > 0.0 { self.side_rows() } else { Vec::new() };
+        let Some(layout) = self.layout_at(progress, &side_rows) else { return false };
+        // Los paneles ya tienen su tamaño final; solo se desplazan mientras se abre la barra.
+        let shift = layout.content.x - self.content_area().map_or(layout.content.x, |c| c.x);
+        // La píldora de la pestaña activa se desliza hasta su sitio.
+        let target = layout.tabs.get(self.workspace.active).copied().unwrap_or_default();
+        if self.motion.tab_x.target() < 0.0 {
+            self.motion.tab_x = Tween::still(target.x);
+            self.motion.tab_w = Tween::still(target.w);
+        } else {
+            let duration = self.duration(TAB_TIME);
+            self.motion.tab_x.go(target.x, duration, now);
+            self.motion.tab_w.go(target.w, duration, now);
+        }
+        let highlight = Rect { x: self.motion.tab_x.value(now), w: self.motion.tab_w.value(now), ..target };
+        let hover = Hover {
+            on: self.hover,
+            leaving: self.motion.leaving.map(|(hit, tween)| (hit, tween.value(now))),
+        };
+        let pulse = if self.config.animations && !self.reduce_motion {
+            (self.started.elapsed().as_secs_f32() % PULSE_PERIOD) / PULSE_PERIOD
+        } else {
+            1.0
+        };
+        let palette_progress = self.motion.palette.value(now);
+        let fade = self.motion.fade.value(now);
+        let motion = &self.motion;
+        let mut animating = [motion.sidebar, motion.palette, motion.tab_x, motion.tab_w, motion.fade]
+            .iter()
+            .any(|t| t.running(now))
+            || motion.leaving.is_some_and(|(_, t)| t.running(now));
         let Some(state) = &mut self.state else { return false };
         state.window.set_title(&title);
         let gpu = &mut state.gpu;
@@ -1253,7 +1422,7 @@ impl App {
                 let has_focus = Some(*id) == focused_id;
                 Some(tty_render::Pane {
                     id: *id,
-                    area: pane.area,
+                    area: Rect { x: pane.area.x + shift, ..pane.area },
                     frame: &pane.frame,
                     selected: Some(selected),
                     marks,
@@ -1264,26 +1433,39 @@ impl App {
             })
             .collect();
         let scene = Scene {
+            layout: &layout,
             panes: &panes,
             tabs: &tabs,
             active_tab: self.workspace.active,
-            palette: self.palette.as_ref().map(|p| tty_render::Palette { query: &p.query, items: &items, selected: p.selected }),
-            sidebar: (!side_rows.is_empty()).then(|| Sidebar {
-                rows: &side_rows,
+            highlight,
+            hover,
+            sidebar: SideView {
                 filter: self.filter,
                 query: &self.side_query,
                 searching: self.side_searching,
-                scroll: self.side_scroll,
+                pulse,
+            },
+            palette: self.palette.as_ref().map(|p| tty_render::Palette {
+                query: &p.query,
+                items: &items,
+                selected: p.selected,
+                progress: palette_progress,
             }),
+            fade,
         };
         let view = texture.texture.create_view(&Default::default());
         let size = (gpu.config.width, gpu.config.height);
-        if let Err(error) = gpu.renderer.draw(&gpu.device, &gpu.queue, &view, size, &scene) {
-            eprintln!("error de dibujo: {error}");
+        match gpu.renderer.draw(&gpu.device, &gpu.queue, &view, size, &scene) {
+            Ok(moving) => animating |= moving,
+            Err(error) => eprintln!("error de dibujo: {error}"),
         }
         state.window.pre_present_notify();
         gpu.queue.present(texture);
         drop(panes);
+        // Mientras haya movimiento se pide el siguiente fotograma; en reposo, ninguno.
+        if animating {
+            state.window.request_redraw();
+        }
         // Las filas visibles ya se dibujaron.
         for id in &visible {
             if let Some(pane) = self.panes.get_mut(id) {
@@ -1316,6 +1498,14 @@ impl App {
         }
         ready
     }
+}
+
+/// Preferencia de accesibilidad «Reducir movimiento».
+fn system_reduces_motion() -> bool {
+    #[cfg(target_os = "macos")]
+    return objc2_app_kit::NSWorkspace::sharedWorkspace().accessibilityDisplayShouldReduceMotion();
+    #[cfg(not(target_os = "macos"))]
+    false
 }
 
 fn grid_size(area: Rect, renderer: &GridRenderer) -> Size {
@@ -1375,12 +1565,23 @@ impl ApplicationHandler<Event> for App {
             self.poll_at = None;
             let agents_changed = self.poll_agents();
             // Con la barra visible se refrescan además los tiempos.
-            changed |= agents_changed || self.side_width() > 0.0;
+            changed |= agents_changed || self.sidebar;
             if self.needs_poll() {
                 self.poll_soon();
             }
         }
-        let wake = [next.map(|at| at + CONFIRM), self.poll_at].into_iter().flatten().min();
+        // Latido de los agentes que trabajan, solo con la barra visible.
+        let pulsing = self.sidebar
+            && self.config.animations
+            && !self.reduce_motion
+            && self.panes.values().any(|p| p.agent_state == Some(AgentState::Working));
+        if !pulsing {
+            self.next_pulse = None;
+        } else if self.next_pulse.is_none_or(|at| Instant::now() >= at) {
+            self.next_pulse = Some(Instant::now() + PULSE_FRAME);
+            changed = true;
+        }
+        let wake = [next.map(|at| at + CONFIRM), self.poll_at, self.next_pulse].into_iter().flatten().min();
         event_loop.set_control_flow(wake.map_or(ControlFlow::Wait, ControlFlow::WaitUntil));
         if changed {
             self.redraw();
@@ -1410,6 +1611,7 @@ impl ApplicationHandler<Event> for App {
             WindowEvent::Occluded(false) => self.redraw(),
             WindowEvent::Focused(focused) => {
                 self.focused = focused;
+                self.reduce_motion = system_reduces_motion();
                 self.report_focus(self.workspace.focused(), focused);
                 self.redraw();
             }
@@ -1431,7 +1633,10 @@ impl ApplicationHandler<Event> for App {
             }
             WindowEvent::Ime(Ime::Disabled) => self.preedit.clear(),
             WindowEvent::CursorMoved { position, .. } => self.mouse_moved(position),
-            WindowEvent::MouseInput { state, button, .. } => self.mouse_button(state == ElementState::Pressed, button),
+            WindowEvent::MouseInput { state, button, .. } => {
+                self.mouse_button(event_loop, state == ElementState::Pressed, button);
+            }
+            WindowEvent::CursorLeft { .. } => self.set_hover(None),
             WindowEvent::MouseWheel { delta, .. } => self.wheel(delta),
             _ => {}
         }

@@ -2,7 +2,7 @@
 
 Terminal nativa, rápida y modular del ecosistema iNexo, escrita en Rust. El motor es libghostty-vt y el dibujo va por GPU.
 
-**Versión actual:** v0.6 · **Plataforma publicada:** macOS 13 o posterior, Apple Silicon (probada en macOS 27.2.1). Linux y Windows llegan en la fase 2.
+**Versión actual:** v0.7 · **Plataforma publicada:** macOS 13 o posterior, Apple Silicon (probada en macOS 27.2.1). Linux y Windows llegan en la fase 2.
 
 ## Descargar e instalar
 1. Descarga [iNexoTTY.zip](https://github.com/iShun05/iNexoTTY/releases/latest/download/iNexoTTY.zip) con una cuenta que tenga acceso al repositorio privado.
@@ -11,6 +11,7 @@ Terminal nativa, rápida y modular del ecosistema iNexo, escrita en Rust. El mot
 
 ## Funciones principales
 - Pestañas, divisiones y paleta de órdenes. Los paneles nuevos abren en el directorio del actual (si la shell lo anuncia).
+- Interfaz según [DESIGN.md](DESIGN.md): pestañas en la barra de título, superficies redondeadas, paleta flotante y animaciones (`animations = false` o «Reducir movimiento» las apagan).
 - Barra de sesiones (⌘B): paneles por proyecto, agente detectado, estado estimado, búsqueda y apertura de agentes instalados.
 - Líneas de caja y bloques dibujados por la app, sin huecos con cualquier fuente.
 - Búsqueda en el historial sin distinguir mayúsculas ni tildes.
@@ -41,7 +42,7 @@ Terminal nativa, rápida y modular del ecosistema iNexo, escrita en Rust. El mot
 Versión y contacto: menú **iNexoTTY → Acerca de iNexoTTY**.
 
 ## Configuración
-Archivo `~/.config/inexotty/config.toml` (⌘, lo crea). Opciones: `scrollback`, `option_as_alt`, `confirm_multiline_paste`, `shell`, `[font] family, size` y `[theme] name, background, foreground, cursor, selection, palette`.
+Archivo `~/.config/inexotty/config.toml` (⌘, lo crea). Opciones: `scrollback`, `option_as_alt`, `confirm_multiline_paste`, `animations`, `shell`, `[font] family, size` y `[theme] name, background, foreground, cursor, selection, palette`.
 
 Temas incluidos: `inexo`, `gris`, `polar`, `ambar` y `contraste`. La paleta («Cambiar de tema») los prueba sin guardarlos; para fijar uno, escribe `name` en `[theme]`.
 
@@ -83,7 +84,8 @@ Con `INEXOTTY_SIGN_IDENTITY` se firma con tu certificado; sin ella, de forma loc
 ## Versiones y código fuente
 | Versión | Fecha | Cambios | Código |
 |---|---|---|---|
-| [`v0.6`](https://github.com/iShun05/iNexoTTY/releases/tag/v0.6) **(actual)** | 2026-11-30 | Barra de sesiones y agentes | [Ver código](https://github.com/iShun05/iNexoTTY/tree/v0.6) · [ZIP](https://github.com/iShun05/iNexoTTY/archive/refs/tags/v0.6.zip) |
+| [`v0.7`](https://github.com/iShun05/iNexoTTY/releases/tag/v0.7) **(actual)** | 2026-11-30 | Rediseño de la interfaz y animaciones | [Ver código](https://github.com/iShun05/iNexoTTY/tree/v0.7) · [ZIP](https://github.com/iShun05/iNexoTTY/archive/refs/tags/v0.7.zip) |
+| [`v0.6`](https://github.com/iShun05/iNexoTTY/releases/tag/v0.6) | 2026-11-30 | Barra de sesiones y agentes | [Ver código](https://github.com/iShun05/iNexoTTY/tree/v0.6) · [ZIP](https://github.com/iShun05/iNexoTTY/archive/refs/tags/v0.6.zip) |
 | [`v0.5`](https://github.com/iShun05/iNexoTTY/releases/tag/v0.5) | 2026-11-30 | Cajas y bloques sin huecos, símbolos como texto y entorno limpio | [Ver código](https://github.com/iShun05/iNexoTTY/tree/v0.5) · [ZIP](https://github.com/iShun05/iNexoTTY/archive/refs/tags/v0.5.zip) |
 | [`v0.4`](https://github.com/iShun05/iNexoTTY/releases/tag/v0.4) | 2026-11-30 | Búsqueda, salto entre órdenes y temas | [Ver código](https://github.com/iShun05/iNexoTTY/tree/v0.4) · [ZIP](https://github.com/iShun05/iNexoTTY/archive/refs/tags/v0.4.zip) |
 | [`v0.3`](https://github.com/iShun05/iNexoTTY/releases/tag/v0.3) | 2026-11-30 | Pestañas, divisiones y paleta | [Ver código](https://github.com/iShun05/iNexoTTY/tree/v0.3) · [ZIP](https://github.com/iShun05/iNexoTTY/archive/refs/tags/v0.3.zip) |

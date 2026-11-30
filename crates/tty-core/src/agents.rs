@@ -178,13 +178,6 @@ pub enum Row {
     Launch(Agent),
 }
 
-impl Row {
-    /// Altura en líneas de texto.
-    pub fn lines(&self) -> usize {
-        if matches!(self, Self::Session(_)) { 2 } else { 1 }
-    }
-}
-
 /// Contenido de la barra: cabecera, sesiones por proyecto y agentes que se pueden abrir.
 pub fn sidebar_rows(entries: &[Entry], filter: Filter, query: &str, installed: &[Agent]) -> Vec<Row> {
     let counts = Filter::ALL.map(|f| entries.iter().filter(|e| f.accepts(e)).count());
@@ -218,15 +211,6 @@ pub fn sidebar_rows(entries: &[Entry], filter: Filter, query: &str, installed: &
         rows.extend(installed.iter().map(|&a| Row::Launch(a)));
     }
     rows
-}
-
-/// Fila que ocupa la línea indicada (contando desde arriba).
-pub fn row_at(rows: &[Row], line: usize) -> Option<&Row> {
-    let mut top = 0;
-    rows.iter().find(|row| {
-        top += row.lines();
-        line < top
-    })
 }
 
 #[cfg(test)]
@@ -296,10 +280,6 @@ mod tests {
         let panes: Vec<_> = rows.iter().filter_map(|r| match r { Row::Session(e) => Some(e.pane), _ => None }).collect();
         assert_eq!(panes, [1, 3, 2], "agrupadas por proyecto");
         assert_eq!(rows.last(), Some(&Row::Launch(Agent::Codex)));
-        // Líneas: filtros 0, búsqueda 1, proyecto 2, sesión 3-4, sesión 5-6.
-        assert!(matches!(row_at(&rows, 4), Some(Row::Session(e)) if e.pane == 1));
-        assert!(matches!(row_at(&rows, 5), Some(Row::Session(e)) if e.pane == 3));
-        assert_eq!(row_at(&rows, 99), None);
         let waiting = sidebar_rows(&entries, Filter::Waiting, "", &[]);
         assert_eq!(waiting.len(), 4);
         let found = sidebar_rows(&entries, Filter::All, "diseno", &[]);

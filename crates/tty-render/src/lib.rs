@@ -1,27 +1,39 @@
 //! Render de la rejilla. Cada fila se divide en tramos anclados a su columna (los
 //! caracteres anchos van solos) para que una fuente de respaldo no desplace el resto.
-//! Solo se vuelven a componer las filas que cambian.
+//! Solo se vuelven a componer las filas que cambian. La interfaz está en `ui`.
 
 mod glyphs;
-mod rects;
+mod shapes;
+mod ui;
+
+use std::{collections::HashMap, rc::Rc, time::{Duration, Instant}};
 
 use glyphon::{
     Attrs, Buffer, Cache, Color as GColor, Family, FontSystem, Metrics, Resolution, Shaping,
-    Style, SwashCache, TextArea, TextAtlas, TextBounds, TextRenderer, Viewport, Weight, Wrap, cosmic_text::fontdb,
+    Style, SwashCache, TextArea, TextAtlas, TextBounds, TextRenderer, Viewport, Weight, Wrap,
+    cosmic_text::fontdb,
 };
-use rects::{Instance, Rects};
-use std::collections::HashMap;
+use shapes::{Instance, Shapes};
 use tty_config::{Font, Rgb, Theme};
 use tty_core::{
-    agents::{Agent, Entry, Filter, Row as SideRow, State},
+    chrome::Layout,
     layout::{PaneId, Rect},
+    motion::Tween,
 };
 use tty_vt::{Cell, Color, Frame, Row};
 
+pub use ui::{Hover, Palette, SideView, TabLabel};
 pub use glyphon::FontSystem as Fonts;
 
-/// Margen interior en puntos.
-pub const MARGIN: f32 = 6.0;
+/// Margen interior de la terminal, en puntos.
+pub const MARGIN: f32 = 12.0;
+/// Radio de la superficie de trabajo.
+const SURFACE_RADIUS: f32 = 12.0;
+const CURSOR_GLIDE: Duration = Duration::from_millis(70);
+/// Fuente del sistema para la interfaz.
+const UI_FONT: &str = ".SF NS";
+/// Textos de interfaz compuestos que se conservan.
+const UI_CACHE: usize = 600;
 const LINE_FACTOR: f32 = 1.28;
 
 /// Un panel visible y lo que se dibuja encima de su pantalla.
@@ -42,36 +54,66 @@ pub struct Pane<'a> {
     pub banner: Option<&'a str>,
 }
 
-pub struct Palette<'a> {
-    pub query: &'a str,
-    /// Nombre y atajo.
-    pub items: &'a [(&'a str, &'a str)],
-    pub selected: usize,
-}
-
-pub struct TabLabel {
-    pub title: String,
-    pub agent: Option<Agent>,
-}
-
-/// Barra lateral de sesiones.
-pub struct Sidebar<'a> {
-    pub rows: &'a [SideRow],
-    pub filter: Filter,
-    pub query: &'a str,
-    pub searching: bool,
-    /// Líneas desplazadas.
-    pub scroll: usize,
-}
-
 /// Todo lo que se ve en la ventana.
 pub struct Scene<'a> {
+    /// Geometría de la interfaz, ya con la animación aplicada.
+    pub layout: &'a Layout,
     pub panes: &'a [Pane<'a>],
-    /// Títulos de pestañas; vacío si solo hay una.
     pub tabs: &'a [TabLabel],
     pub active_tab: usize,
+    /// Píldora de la pestaña activa, quizá a medio camino.
+    pub highlight: Rect,
+    pub hover: Hover,
+    pub sidebar: SideView<'a>,
     pub palette: Option<Palette<'a>>,
-    pub sidebar: Option<Sidebar<'a>>,
+    /// Velo sobre el contenido al cambiar de pestaña (1 opaco, 0 nada).
+    pub fade: f32,
+}
+
+/// Texto ya compuesto y su tamaño.
+pub(crate) struct Text {
+    buffer: Buffer,
+    pub width: f32,
+    height: f32,
+}
+
+/// Texto colocado y recortado.
+pub(crate) struct Label {
+    text: Rc<Text>,
+    x: f32,
+    y: f32,
+    clip: Rect,
+}
+
+impl Label {
+    /// Alineado a la izquierda y centrado en vertical dentro de `row`.
+    pub(crate) fn left(text: Rc<Text>, x: f32, row: Rect, clip: Rect) -> Self {
+        let y = (row.y + (row.h - text.height) / 2.0).round();
+        Self { text, x: x.round(), y, clip }
+    }
+
+    pub(crate) fn centered(text: Rc<Text>, area: Rect, clip: Rect) -> Self {
+        let x = area.x + (area.w - text.width) / 2.0;
+        Self::left(text, x, area, clip)
+    }
+
+    /// En la posición exacta, sin centrar.
+    fn at(text: Rc<Text>, x: f32, y: f32, clip: Rect) -> Self {
+        Self { text, x, y, clip }
+    }
+}
+
+/// Formas y textos de una capa.
+#[derive(Default)]
+pub(crate) struct Layer {
+    pub shapes: Vec<Instance>,
+    pub labels: Vec<Label>,
+}
+
+/// Intersección de dos rectángulos.
+fn intersect(a: Rect, b: Rect) -> Rect {
+    let (x, y) = (a.x.max(b.x), a.y.max(b.y));
+    Rect { x, y, w: ((a.x + a.w).min(b.x + b.w) - x).max(0.0), h: ((a.y + a.h).min(b.y + b.h) - y).max(0.0) }
 }
 
 /// Texto con un mismo color, peso e inclinación.
@@ -143,9 +185,6 @@ type Segment = (usize, bool, Vec<(String, Look)>);
 /// Filas compuestas de un panel.
 type Rows = Vec<Vec<(usize, Buffer)>>;
 
-/// Texto suelto (aviso, pestaña, paleta): posición, recorte y contenido.
-type Label = (f32, f32, Rect, Buffer);
-
 pub struct GridRenderer {
     fonts: FontSystem,
     swash: SwashCache,
@@ -153,7 +192,7 @@ pub struct GridRenderer {
     atlas: TextAtlas,
     text: TextRenderer,
     overlay_text: TextRenderer,
-    rects: Rects,
+    shapes: Shapes,
     srgb: bool,
     font: Font,
     theme: Theme,
@@ -162,6 +201,10 @@ pub struct GridRenderer {
     panes: HashMap<PaneId, Rows>,
     cell: (f32, f32),
     stale: bool,
+    animations: bool,
+    /// Posición animada del cursor de cada panel, relativa a su rejilla.
+    cursors: HashMap<PaneId, (Tween, Tween)>,
+    ui_cache: HashMap<(String, u32, bool, Rgb, u32), Rc<Text>>,
     /// Fuente elegida para cada símbolo ya consultado.
     symbols: HashMap<char, Option<&'static str>>,
 }
@@ -188,7 +231,7 @@ impl GridRenderer {
             atlas,
             text,
             overlay_text,
-            rects: Rects::new(device, format),
+            shapes: Shapes::new(device, format),
             srgb: format.is_srgb(),
             font,
             theme,
@@ -197,6 +240,9 @@ impl GridRenderer {
             cell: (1.0, 1.0),
             stale: true,
             symbols: HashMap::new(),
+            animations: true,
+            cursors: HashMap::new(),
+            ui_cache: HashMap::new(),
         };
         renderer.measure();
         renderer
@@ -219,21 +265,9 @@ impl GridRenderer {
         (MARGIN * self.scale).round()
     }
 
-    pub fn tab_bar_height(&self) -> f32 {
-        (self.cell.1 + self.margin() * 1.5).round()
-    }
-
-    pub fn sidebar_width(&self) -> f32 {
-        (self.cell.0 * 30.0 + self.margin() * 2.0).round()
-    }
-
-    pub fn sidebar_line_height(&self) -> f32 {
-        (self.cell.1 * 1.25).round()
-    }
-
-    /// Índice de la pestaña bajo la coordenada horizontal.
-    pub fn tab_at(x: f32, width: f32, count: usize) -> usize {
-        ((x / width.max(1.0) * count as f32) as usize).min(count.saturating_sub(1))
+    /// Sin animaciones el cursor salta directamente.
+    pub fn set_animations(&mut self, animations: bool) {
+        self.animations = animations;
     }
 
     fn font_px(&self) -> f32 {
@@ -258,6 +292,8 @@ impl GridRenderer {
         self.cell = (width, metrics.line_height);
         self.stale = true;
         self.symbols.clear();
+        self.ui_cache.clear();
+        self.cursors.clear();
     }
 
     fn has_glyph(&mut self, family: &str, c: char) -> bool {
@@ -360,137 +396,123 @@ impl GridRenderer {
         }
     }
 
-    fn rect(&self, (width, height): (u32, u32), [x, y, w, h]: [f32; 4], color: Rgb, alpha: f32) -> Instance {
-        let nx = |v: f32| v / width as f32 * 2.0 - 1.0;
-        let ny = |v: f32| 1.0 - v / height as f32 * 2.0;
-        Instance {
-            rect: [nx(x), ny(y), nx(x + w), ny(y + h)],
-            color: [self.channel(color.0), self.channel(color.1), self.channel(color.2), alpha],
+    fn rgba(&self, color: Rgb, alpha: f32) -> [f32; 4] {
+        [self.channel(color.0), self.channel(color.1), self.channel(color.2), alpha]
+    }
+
+    /// Rectángulo relleno; con radio 0 sus bordes quedan nítidos.
+    pub(crate) fn fill(&self, r: Rect, color: Rgb, alpha: f32, radius: f32) -> Instance {
+        Instance { rect: [r.x, r.y, r.w, r.h], color: self.rgba(color, alpha), border: [0.0; 4], style: [radius, 0.0, 0.0, 0.0] }
+    }
+
+    /// Opacidad percibida: la GPU mezcla en espacio lineal, donde un velo claro
+    /// sobre fondo oscuro se vería mucho más fuerte que lo indicado.
+    pub(crate) fn veil(&self, alpha: f32) -> f32 {
+        if self.srgb { alpha.clamp(0.0, 1.0).powf(2.2) } else { alpha }
+    }
+
+    /// Velo del color indicado con la opacidad tal como se percibe.
+    pub(crate) fn tint(&self, r: Rect, color: Rgb, alpha: f32, radius: f32) -> Instance {
+        self.fill(r, color, self.veil(alpha), radius)
+    }
+
+    /// Solo el contorno.
+    pub(crate) fn ring(&self, r: Rect, color: Rgb, stroke: f32, radius: f32) -> Instance {
+        Instance { rect: [r.x, r.y, r.w, r.h], color: self.rgba(color, 0.0), border: self.rgba(color, 1.0), style: [radius, stroke, 0.0, 0.0] }
+    }
+
+    pub(crate) fn panel(&self, r: Rect, color: Rgb, alpha: f32, radius: f32, edge: Rgb, edge_alpha: f32) -> Instance {
+        let stroke = self.scale.max(1.0).round() / 2.0;
+        Instance { rect: [r.x, r.y, r.w, r.h], color: self.rgba(color, alpha), border: self.rgba(edge, self.veil(edge_alpha)), style: [radius, stroke.max(1.0), 0.0, 0.0] }
+    }
+
+    pub(crate) fn shadow(&self, r: Rect, alpha: f32, radius: f32, spread: f32) -> Instance {
+        Instance { rect: [r.x, r.y, r.w, r.h], color: [0.0, 0.0, 0.0, alpha], border: [0.0; 4], style: [radius, 0.0, spread, 0.0] }
+    }
+
+    /// Velo negro.
+    pub(crate) fn shadow_fill(&self, r: Rect, alpha: f32) -> Instance {
+        self.fill(r, Rgb(0, 0, 0), alpha, 0.0)
+    }
+
+    /// Texto de interfaz en una línea, recortado con «…» si no cabe.
+    pub(crate) fn ui_text(&mut self, text: &str, points: f32, strong: bool, color: Rgb, max_width: f32) -> Rc<Text> {
+        let px = (points * self.scale * 4.0).round() / 4.0;
+        let max = max_width.max(0.0) as u32;
+        let key = (text.to_owned(), px.to_bits(), strong, color, max);
+        if let Some(found) = self.ui_cache.get(&key) {
+            return Rc::clone(found);
         }
-    }
-
-    fn label(&mut self, text: &str, color: Rgb, x: f32, y: f32, clip: Rect) -> Label {
-        let look = Look { color, bold: false, italic: false, symbol: None };
-        (x, y, clip, self.compose(&[(text.to_owned(), look)], false))
-    }
-
-    /// Cuadro de color con el monograma del agente.
-    fn badge(&mut self, size: (u32, u32), agent: Agent, [x, y]: [f32; 2], clip: Rect, quads: &mut Vec<Instance>, labels: &mut Vec<Label>) -> f32 {
-        let (cw, ch) = self.cell;
-        let side = (cw * 2.0).round();
-        let (r, g, b) = agent.color();
-        quads.push(self.rect(size, [x, y, side, ch], Rgb(r, g, b), 1.0));
-        labels.push(self.label(&agent.monogram().to_string(), Rgb(0, 0, 0), x + cw / 2.0, y, clip));
-        side + cw
-    }
-
-    fn sidebar_draw(&mut self, size: (u32, u32), side: &Sidebar<'_>, quads: &mut Vec<Instance>, labels: &mut Vec<Label>) {
-        const DIM: Rgb = Rgb(0x8a, 0x8a, 0x8a);
-        let (cw, ch) = self.cell;
-        let margin = self.margin();
-        let width = self.sidebar_width();
-        let line = self.sidebar_line_height();
-        let height = size.1 as f32;
-        let clip = Rect { x: 0.0, y: 0.0, w: width - margin, h: height };
-        quads.push(self.rect(size, [0.0, 0.0, width, height], Rgb(0x0c, 0x0c, 0x0c), 1.0));
-        quads.push(self.rect(size, [width - self.scale.max(1.0), 0.0, self.scale.max(1.0), height], Rgb(0x2a, 0x2a, 0x2a), 1.0));
-        let mut top = -(side.scroll as f32) * line;
-        for row in side.rows {
-            let row_height = line * row.lines() as f32;
-            let (y, text_y) = (top, top + (line - ch) / 2.0);
-            top += row_height;
-            if y + row_height <= 0.0 || y >= height {
-                continue;
-            }
-            match row {
-                SideRow::Filters(counts) => {
-                    let each = (width - 2.0 * margin) / 3.0;
-                    for (i, (filter, name)) in Filter::ALL.into_iter().zip(["Todas", "Espera", "Activas"]).enumerate() {
-                        let x = margin + i as f32 * each;
-                        let active = filter == side.filter;
-                        if active {
-                            quads.push(self.rect(size, [x, y + 2.0, each, line - 4.0], Rgb(0x26, 0x26, 0x26), 1.0));
-                        }
-                        let color = if active { self.theme.foreground } else { DIM };
-                        let segment = Rect { x, y: 0.0, w: each, h: height };
-                        labels.push(self.label(&format!("{name} {}", counts[i]), color, x + cw / 2.0, text_y, segment));
-                    }
-                }
-                SideRow::Search => {
-                    let fill = if side.searching { Rgb(0x22, 0x22, 0x22) } else { Rgb(0x16, 0x16, 0x16) };
-                    quads.push(self.rect(size, [margin, y + 2.0, width - 2.0 * margin, line - 4.0], fill, 1.0));
-                    let (text, color) = if side.searching {
-                        (format!("{}▏", side.query), self.theme.foreground)
-                    } else if side.query.is_empty() {
-                        ("Buscar sesiones".to_owned(), DIM)
-                    } else {
-                        (side.query.to_owned(), self.theme.foreground)
-                    };
-                    labels.push(self.label(&text, color, margin + cw, text_y, clip));
-                }
-                SideRow::Project(name) => labels.push(self.label(name, DIM, margin, text_y, clip)),
-                SideRow::Session(entry) => self.sidebar_entry(size, entry, y, clip, quads, labels),
-                SideRow::Empty => labels.push(self.label("Sin sesiones", DIM, margin + cw, text_y, clip)),
-                SideRow::NewSession => labels.push(self.label("Nueva sesión", DIM, margin, text_y, clip)),
-                SideRow::Launch(agent) => {
-                    let used = self.badge(size, *agent, [margin + cw, text_y], clip, quads, labels);
-                    labels.push(self.label(agent.name(), self.theme.foreground, margin + cw + used, text_y, clip));
-                }
-            }
-        }
-    }
-
-    fn sidebar_entry(&mut self, size: (u32, u32), entry: &Entry, y: f32, clip: Rect, quads: &mut Vec<Instance>, labels: &mut Vec<Label>) {
-        let (cw, ch) = self.cell;
-        let margin = self.margin();
-        let line = self.sidebar_line_height();
-        let first = y + (line - ch) / 2.0;
-        if entry.focused {
-            quads.push(self.rect(size, [0.0, y, self.sidebar_width() - margin / 2.0, 2.0 * line], Rgb(0x1e, 0x1e, 0x1e), 1.0));
-            quads.push(self.rect(size, [0.0, y, 2.0 * self.scale, 2.0 * line], self.theme.cursor, 1.0));
-        }
-        let x = margin + cw;
-        let used = match entry.agent {
-            Some(agent) => self.badge(size, agent, [x, first], clip, quads, labels),
-            None => {
-                labels.push(self.label("›_", Rgb(0x8a, 0x8a, 0x8a), x, first, clip));
-                3.0 * cw
-            }
+        let metrics = Metrics::new(px, (px * 1.3).round());
+        let attrs = Attrs::new()
+            .family(Family::Name(UI_FONT))
+            .weight(if strong { Weight::SEMIBOLD } else { Weight::NORMAL })
+            .color(GColor::rgb(color.0, color.1, color.2));
+        let shape = |fonts: &mut FontSystem, value: &str| {
+            let mut buffer = Buffer::new(fonts, metrics);
+            buffer.set_wrap(Wrap::None);
+            buffer.set_size(None, Some(metrics.line_height));
+            buffer.set_text(value, &attrs, Shaping::Advanced, None);
+            buffer.shape_until_scroll(fonts, false);
+            let width = buffer.layout_runs().map(|r| r.line_w).fold(0.0, f32::max);
+            Text { buffer, width, height: metrics.line_height }
         };
-        labels.push(self.label(&entry.title, self.theme.foreground, x + used, first, clip));
-        let (status, color) = match entry.state {
-            Some(State::Working) => ("Trabajando", self.theme.palette[10]),
-            Some(State::Waiting) => ("Esperando", self.theme.palette[11]),
-            None => ("Shell", Rgb(0x70, 0x70, 0x70)),
-        };
-        let text = if entry.since.is_empty() { status.to_owned() } else { format!("{status} · {}", entry.since) };
-        labels.push(self.label(&text, color, x + used, first + line * 0.9, clip));
+        let mut result = shape(&mut self.fonts, text);
+        if result.width > max_width {
+            // Búsqueda del prefijo más largo que cabe junto a los puntos.
+            let chars: Vec<char> = text.chars().collect();
+            let (mut low, mut high) = (0, chars.len());
+            while low < high {
+                let middle = (low + high).div_ceil(2);
+                let candidate: String = chars[..middle].iter().chain(['…'].iter()).collect();
+                if shape(&mut self.fonts, &candidate).width <= max_width {
+                    low = middle;
+                } else {
+                    high = middle - 1;
+                }
+            }
+            let candidate: String = chars[..low].iter().chain(['…'].iter()).collect();
+            result = shape(&mut self.fonts, &candidate);
+        }
+        if self.ui_cache.len() >= UI_CACHE {
+            self.ui_cache.clear();
+        }
+        let result = Rc::new(result);
+        self.ui_cache.insert(key, Rc::clone(&result));
+        result
     }
 
-    /// Fondos, subrayados, selección y cursor de un panel.
-    fn pane_quads(&self, size: (u32, u32), pane: &Pane<'_>, below: &mut Vec<Instance>, above: &mut Vec<Instance>) {
+    /// Fondos, subrayados, selección y cursor de un panel. Devuelve si el cursor se mueve.
+    fn pane_shapes(&mut self, pane: &Pane<'_>, clip: Rect, below: &mut Vec<Instance>, above: &mut Vec<Instance>) -> bool {
         let (cw, ch) = self.cell;
         let margin = self.margin();
         let line = self.scale.max(1.0).round();
         let at = |col: usize, row: usize| (pane.area.x + margin + col as f32 * cw, pane.area.y + margin + row as f32 * ch);
+        let inside = |r: Rect| intersect(r, clip);
         for (y, row) in pane.frame.rows.iter().enumerate() {
             for (x, cell) in row.cells.iter().enumerate() {
                 let (px, py) = at(x, y);
                 let (fg, bg) = cell_colors(&self.theme, cell);
                 // Bordes en píxeles enteros: sin huecos ni solapes entre celdas.
-                let (px, width) = (px.round(), at(x + 1, y).0.round() - px.round());
+                let (px, py) = (px.round(), py.round());
+                let width = at(x + 1, y).0.round() - px;
+                let height = at(x, y + 1).1.round() - py;
+                let full = Rect { x: px, y: py, w: width, h: height };
+                if px >= clip.x + clip.w {
+                    continue;
+                }
                 if let Some(bg) = bg {
-                    below.push(self.rect(size, [px, py, width, ch], bg, 1.0));
+                    below.push(self.fill(inside(full), bg, 1.0, 0.0));
                 }
                 if cell.attrs.underline {
-                    below.push(self.rect(size, [px, py + ch - 2.0 * line, width, line], fg, 1.0));
+                    below.push(self.fill(inside(Rect { y: py + height - 2.0 * line, h: line, ..full }), fg, 1.0, 0.0));
                 }
                 if pane.selected.is_some_and(|f| f(x as u16, y as u16)) {
-                    below.push(self.rect(size, [px, py, width, ch], self.theme.selection, 0.75));
+                    below.push(self.fill(inside(full), self.theme.selection, 0.75, 0.0));
                 }
-                if let Some(list) = single(&cell.text).and_then(|c| glyphs::shapes(c, width, ch, line)) {
+                if let Some(list) = single(&cell.text).and_then(|c| glyphs::shapes(c, width, height, line)) {
                     for s in list {
-                        below.push(self.rect(size, [px + s.x, py + s.y, s.w, s.h], fg, s.alpha));
+                        below.push(self.fill(inside(Rect { x: px + s.x, y: py + s.y, w: s.w, h: s.h }), fg, s.alpha, 0.0));
                     }
                 }
             }
@@ -498,22 +520,39 @@ impl GridRenderer {
         for &(row, first, last) in pane.marks {
             let (x0, y) = at(usize::from(first), usize::from(row));
             let x1 = at(usize::from(last) + 1, usize::from(row)).0;
-            below.push(self.rect(size, [x0.round(), y, x1.round() - x0.round(), ch], Rgb(0x8a, 0x66, 0x00), 0.85));
+            let mark = Rect { x: x0.round(), y: y.round(), w: x1.round() - x0.round(), h: ch };
+            below.push(self.fill(inside(mark), Rgb(0xb0, 0x82, 0x1c), 0.65, self.scale * 3.0));
         }
         let cursor = pane.frame.cursor;
-        if cursor.visible && pane.preedit.is_empty() {
-            let (cx, cy) = at(usize::from(cursor.col), usize::from(cursor.row));
-            let color = self.theme.cursor;
-            if pane.focused {
-                above.push(self.rect(size, [cx, cy, cw, ch], color, 0.55));
-            } else {
-                for edge in [[cx, cy, cw, line], [cx, cy + ch - line, cw, line], [cx, cy, line, ch], [cx + cw - line, cy, line, ch]] {
-                    above.push(self.rect(size, edge, color, 1.0));
-                }
-            }
+        if !cursor.visible || !pane.preedit.is_empty() {
+            self.cursors.remove(&pane.id);
+            return false;
         }
+        // La posición se anima relativa a la rejilla: así no se mueve con el panel.
+        let target = (f32::from(cursor.col) * cw, f32::from(cursor.row) * ch);
+        let now = Instant::now();
+        let tween = self.cursors.entry(pane.id).or_insert((Tween::still(target.0), Tween::still(target.1)));
+        if self.animations {
+            tween.0.go(target.0, CURSOR_GLIDE, now);
+            tween.1.go(target.1, CURSOR_GLIDE, now);
+        } else {
+            *tween = (Tween::still(target.0), Tween::still(target.1));
+        }
+        let moving = tween.0.running(now) || tween.1.running(now);
+        let rect = Rect { x: pane.area.x + margin + tween.0.value(now), y: pane.area.y + margin + tween.1.value(now), w: cw, h: ch };
+        let color = self.theme.cursor;
+        let radius = self.scale * 2.0;
+        if clip.contains(rect.x, rect.y) {
+            above.push(if pane.focused {
+                self.fill(rect, color, 0.6, radius)
+            } else {
+                self.ring(rect, color, line, radius)
+            });
+        }
+        moving
     }
 
+    /// Dibuja la escena. Devuelve `true` si queda alguna animación propia en curso.
     pub fn draw(
         &mut self,
         device: &wgpu::Device,
@@ -521,12 +560,13 @@ impl GridRenderer {
         view: &wgpu::TextureView,
         size: (u32, u32),
         scene: &Scene<'_>,
-    ) -> Result<(), Box<dyn std::error::Error>> {
+    ) -> Result<bool, Box<dyn std::error::Error>> {
         if std::mem::take(&mut self.stale) {
             self.panes.clear();
         }
         // Solo se guardan los paneles visibles; al volver a uno se compone de nuevo.
         self.panes.retain(|id, _| scene.panes.iter().any(|p| p.id == *id));
+        self.cursors.retain(|id, _| scene.panes.iter().any(|p| p.id == *id));
         for pane in scene.panes {
             let mut rows = self.panes.remove(&pane.id).unwrap_or_default();
             let fresh = rows.len() != pane.frame.rows.len();
@@ -541,111 +581,73 @@ impl GridRenderer {
 
         let (cw, ch) = self.cell;
         let margin = self.margin();
-        let (width, height) = (size.0 as f32, size.1 as f32);
-        // Capas: bajo el texto, sobre el texto y ventana emergente.
-        let (mut below, mut above, mut popup) = (Vec::new(), Vec::new(), Vec::new());
-        let mut labels: Vec<Label> = Vec::new();
-        let mut popup_labels: Vec<Label> = Vec::new();
+        let scale = self.scale;
+        let window = Rect { x: 0.0, y: 0.0, w: size.0 as f32, h: size.1 as f32 };
+        let tokens = self.tokens();
+        let layout = scene.layout;
+        let content = layout.content;
+        // Capas: base, sobre el texto de la terminal y flotante.
+        let (mut base, mut middle, mut top) = (Layer::default(), Layer::default(), Layer::default());
+        let mut moving = false;
+
+        self.draw_sidebar(layout, &scene.sidebar, &scene.hover, &mut base);
+        self.draw_titlebar(layout, scene.tabs, scene.active_tab, scene.highlight, &scene.hover, &mut base);
+        let radius = (SURFACE_RADIUS * scale).round();
+        base.shapes.push(self.panel(content, tokens.surface, 1.0, radius, tokens.ink, 0.07));
 
         let split = scene.panes.len() > 1;
         for pane in scene.panes {
-            let a = pane.area;
+            let clip = intersect(pane.area, content);
+            moving |= self.pane_shapes(pane, clip, &mut base.shapes, &mut middle.shapes);
             if split {
-                // Línea de separación a la izquierda y arriba; la del panel con foco destaca.
-                let color = if pane.focused { self.theme.cursor } else { Rgb(0x30, 0x30, 0x30) };
-                let t = self.scale.max(1.0).round();
-                for edge in [[a.x - t, a.y, t, a.h], [a.x, a.y - t, a.w, t], [a.x + a.w, a.y, t, a.h], [a.x, a.y + a.h, a.w, t]] {
-                    let alpha = if pane.focused { 0.8 } else { 1.0 };
-                    if pane.focused {
-                        above.push(self.rect(size, edge, color, alpha));
-                    } else {
-                        below.push(self.rect(size, edge, color, alpha));
-                    }
+                // Una sola línea fina separa paneles; el que no tiene foco se atenúa.
+                let line = scale.max(1.0).round();
+                let a = pane.area;
+                if a.x > content.x + 1.0 {
+                    middle.shapes.push(self.tint(Rect { x: a.x - line, y: a.y, w: line, h: a.h }, tokens.ink, 0.12, 0.0));
+                }
+                if a.y > content.y + 1.0 {
+                    middle.shapes.push(self.tint(Rect { x: a.x, y: a.y - line, w: a.w, h: line }, tokens.ink, 0.12, 0.0));
+                }
+                if !pane.focused {
+                    middle.shapes.push(self.shadow_fill(Rect { x: clip.x + 1.0, y: clip.y + 1.0, w: clip.w - 2.0, h: clip.h - 2.0 }, 0.28));
+                } else {
+                    // Marca corta y centrada sobre el panel con foco.
+                    let w = (36.0 * scale).min(a.w / 3.0);
+                    let bar = Rect { x: (a.x + (a.w - w) / 2.0).round(), y: a.y + (3.0 * scale).round(), w, h: (2.5 * scale).round() };
+                    middle.shapes.push(self.fill(intersect(bar, content), tokens.accent, 0.85, bar.h / 2.0));
                 }
             }
-            self.pane_quads(size, pane, &mut below, &mut above);
             if !pane.preedit.is_empty() {
-                let x = a.x + margin + f32::from(pane.frame.cursor.col) * cw;
-                let y = a.y + margin + f32::from(pane.frame.cursor.row) * ch;
-                let label = self.label(pane.preedit, self.theme.foreground, x, y, a);
-                let w = label.3.layout_runs().map(|r| r.line_w).fold(cw, f32::max);
-                popup.push(self.rect(size, [x, y, w, ch], self.theme.selection, 1.0));
-                popup_labels.push(label);
+                let x = pane.area.x + margin + f32::from(pane.frame.cursor.col) * cw;
+                let y = pane.area.y + margin + f32::from(pane.frame.cursor.row) * ch;
+                let look = Look { color: self.theme.foreground, bold: false, italic: false, symbol: None };
+                let buffer = self.compose(&[(pane.preedit.to_owned(), look)], true);
+                let width = buffer.layout_runs().map(|r| r.line_w).fold(cw, f32::max);
+                top.shapes.push(self.fill(Rect { x, y, w: width, h: ch }, self.theme.selection, 1.0, 3.0 * scale));
+                top.labels.push(Label::at(Rc::new(Text { buffer, width, height: ch }), x, y, clip));
             }
             if let Some(message) = pane.banner {
-                let top = (a.y + a.h - ch - margin).max(a.y);
-                popup.push(self.rect(size, [a.x, top, a.w, ch + margin], Rgb(0x6b, 0x4e, 0x00), 1.0));
-                popup_labels.push(self.label(message, Rgb(255, 255, 255), a.x + margin, top + margin / 2.0, a));
+                self.draw_banner(clip, message, &mut top);
             }
         }
-
-        if let Some(side) = &scene.sidebar {
-            self.sidebar_draw(size, side, &mut below, &mut labels);
+        if scene.fade > 0.001 {
+            let inner = Rect { x: content.x + 1.0, y: content.y + 1.0, w: content.w - 2.0, h: content.h - 2.0 };
+            middle.shapes.push(self.fill(inner, tokens.surface, scene.fade.min(1.0), radius));
         }
-
-        if scene.tabs.len() > 1 {
-            let bar = self.tab_bar_height();
-            let left = if scene.sidebar.is_some() { self.sidebar_width() } else { 0.0 };
-            let each = (width - left) / scene.tabs.len() as f32;
-            below.push(self.rect(size, [left, 0.0, width - left, bar], Rgb(0x12, 0x12, 0x12), 1.0));
-            for (i, tab) in scene.tabs.iter().enumerate() {
-                let x = left + i as f32 * each;
-                let active = i == scene.active_tab;
-                if active {
-                    below.push(self.rect(size, [x, 0.0, each, bar], Rgb(0x24, 0x24, 0x24), 1.0));
-                    below.push(self.rect(size, [x, bar - 2.0 * self.scale, each, 2.0 * self.scale], self.theme.cursor, 1.0));
-                }
-                let color = if active { self.theme.foreground } else { Rgb(0x8a, 0x8a, 0x8a) };
-                let clip = Rect { x: x + margin, y: 0.0, w: (each - 2.0 * margin).max(0.0), h: bar };
-                let y = (bar - ch) / 2.0;
-                let number = format!("{} ", i + 1);
-                labels.push(self.label(&number, color, x + margin, y, clip));
-                let mut at = x + margin + cw * number.len() as f32;
-                if let Some(agent) = tab.agent
-                    && at + 2.0 * cw <= clip.x + clip.w
-                {
-                    at += self.badge(size, agent, [at, y], clip, &mut below, &mut labels);
-                }
-                labels.push(self.label(&tab.title, color, at, y, clip));
-            }
-        }
-
         if let Some(palette) = &scene.palette {
-            let box_w = (cw * 56.0).min(width - 2.0 * margin);
-            let visible = (((height * 0.7) / ch) as usize).saturating_sub(2).clamp(1, 12);
-            let first = palette.selected.saturating_sub(visible - 1);
-            let shown: Vec<_> = palette.items.iter().enumerate().skip(first).take(visible).collect();
-            let box_h = ch * (shown.len().max(1) as f32 + 1.0) + 3.0 * margin;
-            let x = ((width - box_w) / 2.0).round();
-            let y = (height * 0.12).round();
-            let clip = Rect { x, y, w: box_w, h: box_h };
-            // Las filas y avisos que queden debajo no deben transparentarse.
-            popup.clear();
-            popup_labels.clear();
-            popup.push(self.rect(size, [x - 1.0, y - 1.0, box_w + 2.0, box_h + 2.0], Rgb(0x44, 0x44, 0x44), 1.0));
-            popup.push(self.rect(size, [x, y, box_w, box_h], Rgb(0x14, 0x14, 0x14), 1.0));
-            let prompt = format!("› {}▏", palette.query);
-            popup_labels.push(self.label(&prompt, self.theme.cursor, x + margin, y + margin, clip));
-            if shown.is_empty() {
-                popup_labels.push(self.label("Sin coincidencias", Rgb(0x8a, 0x8a, 0x8a), x + margin, y + 2.0 * margin + ch, clip));
-            }
-            for (line, (index, (name, shortcut))) in shown.into_iter().enumerate() {
-                let row_y = y + 2.0 * margin + ch * (line as f32 + 1.0);
-                if index == palette.selected {
-                    popup.push(self.rect(size, [x, row_y, box_w, ch], self.theme.selection, 1.0));
-                }
-                popup_labels.push(self.label(name, self.theme.foreground, x + margin, row_y, clip));
-                let hint_x = x + box_w - margin - cw * shortcut.chars().count() as f32;
-                popup_labels.push(self.label(shortcut, Rgb(0x9a, 0x9a, 0x9a), hint_x, row_y, clip));
-            }
+            // Los avisos quedan detrás del velo de la paleta.
+            top = Layer::default();
+            self.draw_palette(window, palette, &mut top);
         }
 
-        let below_end = below.len() as u32;
-        let above_end = below_end + above.len() as u32;
-        let end = above_end + popup.len() as u32;
-        below.extend(above);
-        below.extend(popup);
-        self.rects.upload(device, queue, &below);
+        let base_end = base.shapes.len() as u32;
+        let middle_end = base_end + middle.shapes.len() as u32;
+        let end = middle_end + top.shapes.len() as u32;
+        let mut shapes = base.shapes;
+        shapes.append(&mut middle.shapes);
+        shapes.append(&mut top.shapes);
+        self.shapes.upload(device, queue, &shapes, size);
 
         self.viewport.update(queue, Resolution { width: size.0, height: size.1 });
         let fg = self.theme.foreground;
@@ -661,50 +663,25 @@ impl GridRenderer {
         }
         let panes = &self.panes;
         let mut areas = Vec::new();
-        // Con la paleta abierta, el texto que quedaría encima de ella se omite.
-        let hidden = scene.palette.as_ref().map(|palette| {
-            let lines = palette.items.len().clamp(1, 12) as f32 + 1.0;
-            let box_w = (cw * 56.0).min(width - 2.0 * margin);
-            Rect { x: (width - box_w) / 2.0, y: height * 0.12, w: box_w, h: ch * lines + 3.0 * margin }
-        });
         for pane in scene.panes {
             let Some(rows) = panes.get(&pane.id) else { continue };
+            let clip = intersect(pane.area, content);
             for (y, segments) in rows.iter().enumerate() {
                 for (col, buffer) in segments {
                     let (px, py) = (pane.area.x + margin + *col as f32 * cw, pane.area.y + margin + y as f32 * ch);
-                    let mut clips = vec![pane.area];
-                    if let Some(cover) = hidden
-                        && py + ch > cover.y
-                        && py < cover.y + cover.h
-                    {
-                        // Se recorta a lo que queda a izquierda y derecha de la paleta.
-                        let a = pane.area;
-                        clips = vec![
-                            Rect { w: (cover.x - a.x).clamp(0.0, a.w), ..a },
-                            Rect { x: (cover.x + cover.w).max(a.x), w: (a.x + a.w - (cover.x + cover.w).max(a.x)).max(0.0), ..a },
-                        ];
-                    }
-                    for clip in clips.into_iter().filter(|c| c.w > 0.0) {
-                        areas.push(area(px, py, clip, buffer, default_color));
-                    }
+                    areas.push(area(px, py, clip, buffer, default_color));
                 }
             }
         }
-        areas.extend(
-            labels
-                .iter()
-                .filter(|(x, y, _, _)| !hidden.is_some_and(|c| *x < c.x + c.w && *y + ch > c.y && *y < c.y + c.h && *x >= c.x - cw * 30.0))
-                .map(|(x, y, clip, buffer)| area(*x, *y, *clip, buffer, default_color)),
-        );
+        areas.extend(base.labels.iter().map(|l| area(l.x, l.y, l.clip, &l.text.buffer, default_color)));
         self.text.prepare(device, queue, &mut self.fonts, &mut self.atlas, &self.viewport, areas, &mut self.swash)?;
-        let areas = popup_labels.iter().map(|(x, y, clip, buffer)| area(*x, *y, *clip, buffer, default_color));
+        let areas = top.labels.iter().map(|l| area(l.x, l.y, l.clip, &l.text.buffer, default_color));
         self.overlay_text.prepare(device, queue, &mut self.fonts, &mut self.atlas, &self.viewport, areas, &mut self.swash)?;
 
-        let bg = self.theme.background;
         let clear = wgpu::Color {
-            r: f64::from(self.channel(bg.0)),
-            g: f64::from(self.channel(bg.1)),
-            b: f64::from(self.channel(bg.2)),
+            r: f64::from(self.channel(tokens.chrome.0)),
+            g: f64::from(self.channel(tokens.chrome.1)),
+            b: f64::from(self.channel(tokens.chrome.2)),
             a: 1.0,
         };
         let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
@@ -722,15 +699,15 @@ impl GridRenderer {
                 occlusion_query_set: None,
                 multiview_mask: None,
             });
-            self.rects.draw(&mut pass, 0..below_end);
+            self.shapes.draw(&mut pass, 0..base_end);
             self.text.render(&self.atlas, &self.viewport, &mut pass)?;
-            self.rects.draw(&mut pass, below_end..above_end);
-            self.rects.draw(&mut pass, above_end..end);
+            self.shapes.draw(&mut pass, base_end..middle_end);
+            self.shapes.draw(&mut pass, middle_end..end);
             self.overlay_text.render(&self.atlas, &self.viewport, &mut pass)?;
         }
         queue.submit(Some(encoder.finish()));
         self.atlas.trim();
-        Ok(())
+        Ok(moving)
     }
 }
 

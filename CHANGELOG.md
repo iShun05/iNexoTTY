@@ -1,5 +1,24 @@
 # Historial de iNexoTTY
 
+## v0.7 — 2026-11-30
+
+**Cambiado** (macOS)
+
+- **Interfaz rediseñada** según `DESIGN.md`: barra de título integrada con pestañas, superficie redondeada, barra lateral plana, tipografía del sistema, paleta y avisos flotantes con sombra.
+
+**Añadido**
+
+- Cerrar pestaña al pasar el puntero o con clic central, botón «+», botón de barra lateral, mover y ampliar la ventana desde la barra de título.
+- Animaciones de barra lateral, pestaña activa, cambio de pestaña, paleta, cursor, resaltados y agentes trabajando; opción `animations`.
+
+**Límites conocidos**
+
+- Sin vidrio translúcido. El panel de uso y los avisos de agentes siguen pendientes.
+
+**Archivos y pruebas**
+
+- `crates/tty-core/src/{chrome,motion}.rs`, `crates/tty-render/src/{shapes,ui}.rs`, `tty-app`. 64 pruebas en macOS, con comprobación de píxeles.
+
 ## v0.6 — 2026-11-30
 
 **Añadido** (macOS)

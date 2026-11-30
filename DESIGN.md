@@ -1,0 +1,38 @@
+# Diseño iNexo
+
+Lenguaje visual común del ecosistema iNexo. Se aplica primero en iNexoTTY (v0.7). Toma como referencia los principios de la guía de diseño de Hermes Desktop (Nous Research, MIT) con identidad, valores y código propios, sin usar su marca ni sus recursos. Complementa la norma «Diseño Apple y Pixel».
+
+## Principios
+1. **Plano, sin cajas dentro de cajas.** Se agrupa con espacio y, como mucho, una línea fina.
+2. **Solo lo flotante se eleva:** sombra suave hacia abajo en capas y un contorno casi invisible.
+3. **Una fuente por decisión:** colores y medidas salen de las tablas de abajo.
+4. **Respuesta inmediata.** El estado se pinta al instante; al retirar el puntero, el resaltado se desvanece (100 ms).
+5. **El movimiento acompaña, nunca retrasa.** Se apaga si el sistema pide reducirlo. En reposo no se redibuja.
+6. **Nada roba el foco:** lo que ocurre en segundo plano actualiza insignias, no cambia de panel.
+
+## Color (sobre el texto del tema)
+| Uso | Valor |
+|---|---|
+| Marco de la ventana | texto al 5 % sobre negro |
+| Superficie de trabajo | negro del tema |
+| Texto principal / secundario / terciario / tenue | 94 / 74 / 54 / 36 % |
+| Línea fina | 8 % |
+| Relleno al pasar / seleccionado / control | 6 / 10 / 5 % |
+| Acento | verde del logo (cursor del tema) |
+
+## Forma y espacio (puntos)
+Radios: control 7 · fila 9 · superficie 12 · flotante 14 · píldora completa. Rejilla de 4. Barra de título 36, barra lateral 248, margen exterior 8, margen de la terminal 12.
+
+## Tipografía
+Interfaz con la fuente del sistema: 15 entrada, 13 filas, 12 controles, 11 metadatos. Terminal con la fuente monoespaciada elegida.
+
+## Movimiento
+| Qué | Duración |
+|---|---|
+| Resaltado al salir | 100 ms |
+| Cursor | 70 ms |
+| Pestaña activa, cambio de contenido | 180 ms |
+| Paleta | 160 ms |
+| Barra lateral | 220 ms |
+
+Salida cúbica, sin rebotes.
