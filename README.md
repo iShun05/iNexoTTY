@@ -1,13 +1,14 @@
-# iNexoTTY
-
-Terminal nativa, rápida y modular del ecosistema iNexo, escrita en Rust. El motor es libghostty-vt y el dibujo va por GPU.
-
-**Versión actual:** v0.8 · **Plataforma publicada:** macOS 13 o posterior, Apple Silicon (probada en macOS 27.2.1). Linux y Windows llegan en la fase 2.
+<p align="center"><img src="assets/logo.svg" width="128" alt="Logo de iNexoTTY"></p>
+<h1 align="center">iNexoTTY</h1>
+<p align="center">Terminal nativa, rápida y modular, escrita en Rust, con libghostty-vt y dibujo por GPU.</p>
+<p align="center">[iNexo](https://github.com/iShun05/Nexo) · **iNexoTTY** · [iRelevo](https://github.com/iShun05/iRelevo)</p>
+<p align="center"><img src="docs/captura.png" width="900" alt="iNexoTTY con datos de ejemplo"></p>
+**Versión actual:** v0.9 · **Plataforma publicada:** macOS 13 o posterior, Apple Silicon (probada en macOS 27.2.1). Linux y Windows llegan en la fase 2.
 
 ## Descargar e instalar
-1. Descarga [iNexoTTY.zip](https://github.com/iShun05/iNexoTTY/releases/latest/download/iNexoTTY.zip) con una cuenta que tenga acceso al repositorio privado.
+1. Descarga [iNexoTTY.zip](https://github.com/iShun05/iNexoTTY/releases/latest/download/iNexoTTY.zip).
 2. Descomprime y arrastra **iNexoTTY.app** a **Aplicaciones**.
-3. La app está firmada con un certificado de desarrollo y sin notarizar: si macOS la bloquea, permítela en **Ajustes del Sistema → Privacidad y seguridad**.
+3. La app lleva firma local (ad hoc) y no está notarizada: si macOS la bloquea, permítela en **Ajustes del Sistema → Privacidad y seguridad**.
 
 ## Funciones principales
 - Pestañas, divisiones y paleta de órdenes. Los paneles nuevos abren en el directorio del actual (si la shell lo anuncia).
@@ -84,7 +85,8 @@ Con `INEXOTTY_SIGN_IDENTITY` se firma con tu certificado; sin ella, de forma loc
 ## Versiones y código fuente
 | Versión | Fecha | Cambios | Código |
 |---|---|---|---|
-| [`v0.8`](https://github.com/iShun05/iNexoTTY/releases/tag/v0.8) **(actual)** | 2026-11-30 | Icono nuevo en matriz de puntos | [Ver código](https://github.com/iShun05/iNexoTTY/tree/v0.8) · [ZIP](https://github.com/iShun05/iNexoTTY/archive/refs/tags/v0.8.zip) |
+| [`v0.9`](https://github.com/iShun05/iNexoTTY/releases/tag/v0.9) **(actual)** | 2026-11-30 | Código abierto (MIT) e imágenes | [Ver código](https://github.com/iShun05/iNexoTTY/tree/v0.9) · [ZIP](https://github.com/iShun05/iNexoTTY/archive/refs/tags/v0.9.zip) |
+| [`v0.8`](https://github.com/iShun05/iNexoTTY/releases/tag/v0.8) | 2026-11-30 | Icono nuevo en matriz de puntos | [Ver código](https://github.com/iShun05/iNexoTTY/tree/v0.8) · [ZIP](https://github.com/iShun05/iNexoTTY/archive/refs/tags/v0.8.zip) |
 | [`v0.7`](https://github.com/iShun05/iNexoTTY/releases/tag/v0.7) | 2026-11-30 | Rediseño de la interfaz y animaciones | [Ver código](https://github.com/iShun05/iNexoTTY/tree/v0.7) · [ZIP](https://github.com/iShun05/iNexoTTY/archive/refs/tags/v0.7.zip) |
 | [`v0.6`](https://github.com/iShun05/iNexoTTY/releases/tag/v0.6) | 2026-11-30 | Barra de sesiones y agentes | [Ver código](https://github.com/iShun05/iNexoTTY/tree/v0.6) · [ZIP](https://github.com/iShun05/iNexoTTY/archive/refs/tags/v0.6.zip) |
 | [`v0.5`](https://github.com/iShun05/iNexoTTY/releases/tag/v0.5) | 2026-11-30 | Cajas y bloques sin huecos, símbolos como texto y entorno limpio | [Ver código](https://github.com/iShun05/iNexoTTY/tree/v0.5) · [ZIP](https://github.com/iShun05/iNexoTTY/archive/refs/tags/v0.5.zip) |
@@ -95,3 +97,8 @@ Con `INEXOTTY_SIGN_IDENTITY` se firma con tu certificado; sin ella, de forma loc
 
 ## Contacto
 [Instagram](https://www.instagram.com/_shun._05/)
+
+## Licencia
+Código abierto con licencia [MIT](LICENSE). Las dependencias conservan las suyas: [THIRD_PARTY.md](THIRD_PARTY.md).
+
+[Instagram · @_shun._05](https://www.instagram.com/_shun._05/)

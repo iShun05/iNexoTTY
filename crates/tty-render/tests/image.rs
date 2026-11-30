@@ -189,3 +189,35 @@ fn interfaz_y_terminal() {
     let panel = Rect { x: W as f32 / 2.0 - 400.0, y: 150.0, w: 800.0, h: 200.0 };
     assert!(image.count(panel, |p| p.0 > 180) > 100, "texto de la paleta");
 }
+
+/// Escena con datos de ejemplo para la imagen del README (solo con `INEXOTTY_PNG_DIR`).
+#[test]
+fn captura_de_ejemplo() {
+    if std::env::var_os("INEXOTTY_PNG_DIR").is_none() {
+        return;
+    }
+    let Some(mut gpu) = Gpu::new() else { return };
+    let left = frame("\x1b[1;32m~/demo/inexo\x1b[0m \x1b[90mmain\x1b[0m\r\n$ cargo test --workspace\r\n\x1b[32m   Compiling\x1b[0m demo v0.1.0\r\n\x1b[32m    Finished\x1b[0m test profile in 2.41s\r\n\x1b[32m     Running\x1b[0m unittests src/lib.rs\r\n\r\nrunning 4 tests\r\ntest layout::split ... \x1b[32mok\x1b[0m\r\ntest input::paste ... \x1b[32mok\x1b[0m\r\ntest search::wide ... \x1b[32mok\x1b[0m\r\ntest theme::load ... \x1b[32mok\x1b[0m\r\n\r\ntest result: \x1b[1;32mok\x1b[0m. 4 passed; 0 failed\r\n\r\n$ ");
+    let right = frame("\x1b[1;32m~/demo/web\x1b[0m\r\n$ git log --oneline -4\r\n\x1b[33m9c1f2ab\x1b[0m Ajusta la paleta\r\n\x1b[33m41d07e3\x1b[0m Divide los paneles\r\n\x1b[33mb7a90c4\x1b[0m Añade la búsqueda\r\n\x1b[33m02e6d15\x1b[0m Primer commit\r\n\r\n$ ls\r\n\x1b[34mpublic\x1b[0m  \x1b[34msrc\x1b[0m  README.md  package.json\r\n\r\n$ ");
+    let entries = [
+        entry(1, "inexo", "Revisar las pruebas", Some(Agent::Claude), Some(State::Working), true),
+        entry(2, "inexo", "Documentar la API", Some(Agent::Codex), Some(State::Waiting), false),
+        entry(3, "web", "zsh", None, None, false),
+    ];
+    let rows = sidebar_rows(&entries, Filter::All, "", &Agent::ALL);
+    let layout = Layout::compute(&Input { width: W as f32, height: H as f32, scale: SCALE, sidebar: 1.0, tabs: 3, fullscreen: false, rows: &rows, scroll: 0.0 });
+    let c = layout.content;
+    let half = (c.w / 2.0).floor();
+    let panes = [
+        Pane { id: 1, area: Rect { w: half, ..c }, frame: &left, selected: None, marks: &[], focused: true, preedit: "", banner: None },
+        Pane { id: 2, area: Rect { x: c.x + half + 2.0, w: c.w - half - 2.0, ..c }, frame: &right, selected: None, marks: &[], focused: false, preedit: "", banner: None },
+    ];
+    let tabs = [
+        TabLabel { title: "pruebas".into(), agent: Some(Agent::Claude) },
+        TabLabel { title: "documentación".into(), agent: Some(Agent::Codex) },
+        TabLabel { title: "zsh".into(), agent: None },
+    ];
+    let side = SideView { filter: Filter::All, query: "", searching: false, pulse: 0.3 };
+    let scene = Scene { layout: &layout, panes: &panes, tabs: &tabs, active_tab: 0, highlight: layout.tabs[0], hover: Hover::default(), sidebar: side, palette: None, fade: 0.0 };
+    gpu.draw(&scene, "captura");
+}

@@ -1,5 +1,15 @@
 # Historial de iNexoTTY
 
+## v0.9 — 2026-11-30
+
+**Añadido**
+
+- Proyecto de código abierto con licencia MIT, logo e imagen de ejemplo en el README.
+
+**Archivos y pruebas**
+
+- `LICENSE`, `README.md`, `docs/captura.png` (dibujada por la prueba `captura_de_ejemplo` con datos ficticios), `scripts/`. macOS Apple Silicon.
+
 ## v0.8 — 2026-11-30
 
 **Cambiado** (macOS)

@@ -1,6 +1,6 @@
 # Constitución de iNexoTTY
 
-Normas de origen: bóveda **Reglas** de Obsidian (diseño, versionado, seguridad). Aquí solo se resumen.
+Resumen de las normas de diseño, versionado y seguridad del proyecto.
 
 ## Principios
 
@@ -26,10 +26,10 @@ Prueba que falle primero para VT, PTY, protocolo y permisos. La aceptación se c
 - Respuestas, interfaz y comentarios en español; identificadores en inglés.
 - Todas las apps del ecosistema usan el logo de iNexo (`assets/logo.png`), tal cual, por decisión del usuario del 2026-11-30 (prevalece sobre el fondo negro del AppIcon).
 - Minimalista, negro `#000000`, iconos monoline, versión visible, enlace a Instagram `https://www.instagram.com/_shun._05/`.
-- Versión desde `v0.1`, +0.1; repo privado; CHANGELOG y README en el mismo commit; release con descarga; `verificar-version.sh` → `VERSION_OK`.
+- Versión desde `v0.1`, +0.1; CHANGELOG y README en el mismo commit; release con descarga; `verificar-version.sh` → `VERSION_OK`.
 - Sin servicios de pago ni automatizaciones sin autorización.
 
 ## Gobierno
-No se programa una función sin spec, plan y tareas revisados por el usuario. Cambiar un principio exige anotarlo en Decisiones (Obsidian).
+No se programa una función sin spec, plan y tareas revisados por el usuario. Cambiar un principio exige anotarlo en las decisiones del proyecto.
 
 **Versión**: 1.1.0 | **Ratificada**: 2026-11-30 | **Última enmienda**: 2026-11-30

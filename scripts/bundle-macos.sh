@@ -22,7 +22,7 @@ for size in 16 32 128 256 512; do
 done
 iconutil -c icns "$out/AppIcon.iconset" -o "$app/Contents/Resources/AppIcon.icns"
 sed "s/@VERSION@/$version/g" packaging/Info.plist > "$app/Contents/Info.plist"
-cp packaging/Credits.rtf packaging/shell-integration.zsh THIRD_PARTY.md "$app/Contents/Resources/"
+cp packaging/Credits.rtf packaging/shell-integration.zsh THIRD_PARTY.md LICENSE "$app/Contents/Resources/"
 plutil -lint "$app/Contents/Info.plist" >/dev/null
 
 xattr -cr "$app"

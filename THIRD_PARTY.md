@@ -4,6 +4,8 @@ Dependencias resueltas para macOS ARM64 (incluye algunas solo de pruebas). Cada 
 
 `libghostty-vt` (C/Zig, MIT, © Mitchell Hashimoto y colaboradores de Ghostty) se compila desde el commit fijado por `libghostty-vt-sys` y se enlaza en la app; incluye sus propias dependencias.
 
+Las plantillas de `.specify/` y `.claude/` proceden de GitHub Spec Kit (MIT).
+
 | Paquete | Versión | Licencia |
 | --- | --- | --- |
 | adler2 | 2.0.1 | 0BSD OR MIT OR Apache-2.0 |
