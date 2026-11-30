@@ -1,0 +1,3 @@
+[env]
+# El motor en modo Debug es cientos de veces más lento y distorsiona las pruebas.
+LIBGHOSTTY_VT_SYS_OPTIMIZE = "ReleaseFast"

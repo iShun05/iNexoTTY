@@ -1,0 +1,13 @@
+[package]
+name = "tty-core"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
+crossbeam-channel = "0.5"
+tty-pty = { path = "../tty-pty" }
+tty-vt = { path = "../tty-vt" }
+
+[dev-dependencies]
+tty-vt-ghostty = { path = "../tty-vt-ghostty" }

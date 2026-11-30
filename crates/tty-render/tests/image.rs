@@ -1,0 +1,83 @@
+//! Dibuja sin ventana y comprueba píxeles. Con `INEXOTTY_PNG=ruta` guarda la imagen.
+
+use tty_config::{Config, Rgb};
+use tty_render::{Fonts, GridRenderer, Overlay};
+use tty_vt::{Frame, Size, VtEngine};
+use tty_vt_ghostty::GhosttyEngine;
+
+const W: u32 = 1024; // múltiplo de 64: las filas de la copia quedan alineadas a 256 bytes
+const H: u32 = 384;
+
+#[test]
+fn fondos_cursor_seleccion_y_texto() {
+    let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
+    let adapter = match pollster::block_on(instance.request_adapter(&Default::default())) {
+        Ok(adapter) => adapter,
+        Err(error) => {
+            eprintln!("OMITIDA: sin GPU ({error})");
+            return;
+        }
+    };
+    let (device, queue) = pollster::block_on(adapter.request_device(&Default::default())).unwrap();
+    let format = wgpu::TextureFormat::Rgba8UnormSrgb;
+    let extent = wgpu::Extent3d { width: W, height: H, depth_or_array_layers: 1 };
+    let texture = device.create_texture(&wgpu::TextureDescriptor {
+        label: None,
+        size: extent,
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format,
+        usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
+        view_formats: &[],
+    });
+    let config = Config::default();
+    let mut renderer = GridRenderer::new(&device, &queue, format, Fonts::new(), config.font, config.theme, 2.0);
+    let mut engine = GhosttyEngine::new(Size { cols: 50, rows: 8 }, 100).unwrap();
+    engine.feed("\x1b[1;32miNexoTTY\x1b[0m áéíóú ñ €\r\n\x1b[48;2;200;0;0m     \x1b[0m \x1b[4msubrayado\x1b[0m \x1b[7minverso\x1b[0m\r\n漢字かな한글 😀🚀 │┌─┐\r\nseleccionado\r\n$ ".as_bytes());
+    let mut frame = Frame::default();
+    engine.update(&mut frame);
+    let selected = |_col: u16, row: u16| row == 3;
+    let overlay = Overlay { selected: Some(&selected), focused: true, preedit: "", banner: Some("Aviso de prueba") };
+    let view = texture.create_view(&Default::default());
+    renderer.draw(&device, &queue, &view, (W, H), &frame, &overlay).unwrap();
+
+    let buffer = device.create_buffer(&wgpu::BufferDescriptor {
+        label: None,
+        size: u64::from(W * H * 4),
+        usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+        mapped_at_creation: false,
+    });
+    let mut encoder = device.create_command_encoder(&Default::default());
+    encoder.copy_texture_to_buffer(
+        texture.as_image_copy(),
+        wgpu::TexelCopyBufferInfo {
+            buffer: &buffer,
+            layout: wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(W * 4), rows_per_image: Some(H) },
+        },
+        extent,
+    );
+    queue.submit(Some(encoder.finish()));
+    buffer.map_async(wgpu::MapMode::Read, .., |r| r.expect("no se pudo leer la GPU"));
+    device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
+    let data = buffer.get_mapped_range(..).unwrap();
+    if let Some(path) = std::env::var_os("INEXOTTY_PNG") {
+        let mut png = png::Encoder::new(std::fs::File::create(path).unwrap(), W, H);
+        png.set_color(png::ColorType::Rgba);
+        png.set_depth(png::BitDepth::Eight);
+        png.write_header().unwrap().write_image_data(&data).unwrap();
+    }
+    let (cw, ch) = renderer.cell_size();
+    let margin = renderer.margin();
+    let pixel = |col: f32, row: f32| {
+        let (x, y) = ((margin + col * cw) as usize, (margin + row * ch) as usize);
+        let i = (y * W as usize + x) * 4;
+        Rgb(data[i], data[i + 1], data[i + 2])
+    };
+    assert_eq!(pixel(40.5, 6.5), Rgb(0, 0, 0), "fondo del tema");
+    assert_eq!(pixel(2.5, 1.5), Rgb(200, 0, 0), "fondo de celda");
+    assert_ne!(pixel(30.5, 3.5), Rgb(0, 0, 0), "selección");
+    assert_ne!(pixel(2.5, 4.5), Rgb(0, 0, 0), "cursor");
+    let lit = data.chunks(4).take((W * 60) as usize).filter(|p| p[1] > 100).count();
+    assert!(lit > 100, "no se ve texto: {lit} píxeles");
+}

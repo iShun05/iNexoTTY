@@ -1,0 +1,63 @@
+# iNexoTTY
+
+Terminal nativa, rápida y modular del ecosistema iNexo, escrita en Rust. El motor es libghostty-vt y el dibujo va por GPU.
+
+**Versión actual:** v0.1 · **Plataforma publicada:** macOS 13 o posterior, Apple Silicon (probada en macOS 27.2.1). Linux y Windows llegan en la fase 2.
+
+## Descargar e instalar
+1. Descarga [iNexoTTY.zip](https://github.com/iShun05/iNexoTTY/releases/latest/download/iNexoTTY.zip) con una cuenta que tenga acceso al repositorio privado.
+2. Descomprime y arrastra **iNexoTTY.app** a **Aplicaciones**.
+3. La app está firmada con un certificado de desarrollo y sin notarizar: si macOS la bloquea, permítela en **Ajustes del Sistema → Privacidad y seguridad**.
+
+## Funciones principales
+- Tu shell de acceso, color verdadero, Unicode, emoji y programas de pantalla completa.
+- Historial con rueda o Mayús+RePág/AvPág.
+- Selección arrastrando, con doble y triple clic.
+- Aviso antes de pegar varias líneas en programas sin pegado delimitado.
+- Configuración TOML con recarga al guardar.
+
+| Atajo | Acción |
+|---|---|
+| ⌘C / ⌘V | copiar / pegar |
+| ⌘+ / ⌘− / ⌘0 | tamaño de letra |
+| ⌘, | abrir la configuración |
+| ⌘W o ⌘Q | cerrar |
+
+Versión y contacto: menú **iNexoTTY → Acerca de iNexoTTY**.
+
+## Configuración
+Archivo `~/.config/inexotty/config.toml` (⌘, lo crea). Opciones: `scrollback`, `option_as_alt`, `confirm_multiline_paste`, `shell`, `[font] family, size` y `[theme] background, foreground, cursor, selection, palette`.
+
+## Tecnología
+Rust · winit · wgpu · glyphon · libghostty-vt (alacritty_terminal de reserva) · portable-pty.
+
+## Estructura
+| Carpeta | Contenido |
+|---|---|
+| `crates/tty-vt*` | API del motor VT y sus dos implementaciones |
+| `crates/tty-pty` | procesos y PTY |
+| `crates/tty-core` | sesión, entrada y selección |
+| `crates/tty-config` | configuración |
+| `crates/tty-render` | dibujo |
+| `crates/tty-app` | aplicación |
+| `crates/tty-bench` | bancos de motores |
+| `specs/` | especificación, plan y resultados |
+
+## Compilar e instalar
+Requisitos: Rust 1.100, `brew install zig@0.15` y las herramientas de Xcode.
+
+```sh
+source scripts/env.sh
+cargo test --workspace
+scripts/bundle-macos.sh --install
+```
+
+Con `INEXOTTY_SIGN_IDENTITY` se firma con tu certificado; sin ella, de forma local.
+
+## Versiones y código fuente
+| Versión | Fecha | Cambios | Código |
+|---|---|---|---|
+| [`v0.1`](https://github.com/iShun05/iNexoTTY/releases/tag/v0.1) **(actual)** | 2026-11-30 | Primera versión para macOS | [Ver código](https://github.com/iShun05/iNexoTTY/tree/v0.1) · [ZIP](https://github.com/iShun05/iNexoTTY/archive/refs/tags/v0.1.zip) |
+
+## Contacto
+[Instagram](https://www.instagram.com/_shun._05/)

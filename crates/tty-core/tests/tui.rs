@@ -1,0 +1,152 @@
+//! Programas reales a través de PTY, motor y sesión, sin interfaz.
+#![cfg(unix)]
+
+use std::time::{Duration, Instant};
+
+use tty_core::{
+    input::{Key, Mods, encode_key},
+    session::{Session, Status},
+};
+use tty_pty::Command;
+use tty_vt::{Frame, Size};
+use tty_vt_ghostty::GhosttyEngine;
+
+const SIZE: Size = Size { cols: 80, rows: 24 };
+
+struct Terminal {
+    session: Session,
+    frame: Frame,
+    status: Status,
+}
+
+impl Terminal {
+    fn run(script: &str) -> Self {
+        let mut command = Command::new("/bin/sh", &["-c", script]);
+        command.env.push(("LANG".into(), "es_ES.UTF-8".into()));
+        let session = Session::spawn(
+            command,
+            SIZE,
+            |size| GhosttyEngine::new(size, 1000).map_err(|e| e.to_string()),
+            || {},
+        )
+        .unwrap();
+        Self { session, frame: Frame::default(), status: Status::default() }
+    }
+
+    fn screen(&self) -> String {
+        self.frame.rows.iter().map(|r| r.text()).collect::<Vec<_>>().join("\n")
+    }
+
+    fn wait(&mut self, what: &str, done: impl Fn(&Self) -> bool) {
+        let start = Instant::now();
+        loop {
+            self.status = self.session.snapshot(&mut self.frame);
+            if done(self) {
+                return;
+            }
+            assert!(start.elapsed() < Duration::from_secs(10), "sin «{what}»:\n{}", self.screen());
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
+
+    fn see(&mut self, text: &str) {
+        self.wait(text, |t| t.screen().contains(text));
+    }
+
+    fn key(&self, key: Key, ctrl: bool) {
+        let mods = Mods { ctrl, ..Mods::default() };
+        self.session.input(encode_key(key, mods, self.status.modes).unwrap());
+    }
+
+    fn type_text(&self, text: &str) {
+        self.session.input(text.as_bytes().to_vec());
+    }
+}
+
+#[test]
+fn salida_titulo_y_codigo() {
+    let mut t = Terminal::run("printf '\\033]2;prueba\\007hola ñ 漢字\\n'; exit 3");
+    t.wait("salida", |t| t.status.exited.is_some());
+    assert!(t.screen().contains("hola ñ 漢字"));
+    assert_eq!(t.status.title.as_deref(), Some("prueba"));
+    assert_eq!(t.status.exited, Some(3));
+}
+
+#[test]
+fn redimensionado_llega_al_programa() {
+    let mut t = Terminal::run("echo listo; read x; stty size");
+    t.see("listo");
+    t.session.resize(Size { cols: 100, rows: 30 });
+    t.wait("tamaño", |t| t.frame.rows.len() == 30);
+    t.key(Key::Enter, false);
+    t.see("30 100");
+}
+
+#[test]
+fn avalancha_y_ctrl_c() {
+    let mut t = Terminal::run("trap 'echo interrumpido; exit 0' INT; yes");
+    t.see("y\ny");
+    let start = Instant::now();
+    t.key(Key::Char('c'), true);
+    t.wait("fin", |t| t.status.exited.is_some());
+    assert!(start.elapsed() < Duration::from_secs(3), "Ctrl+C tardó {:?}", start.elapsed());
+}
+
+#[test]
+fn vim_edita_y_guarda() {
+    let file = std::env::temp_dir().join(format!("inexotty-vim-{}", std::process::id()));
+    let _ = std::fs::remove_file(&file);
+    let mut t = Terminal::run(&format!("vim -N -u NONE -i NONE '{}'; echo cerrado", file.display()));
+    t.wait("vim", |t| t.status.modes.alt_screen && t.screen().contains('~'));
+    t.type_text("iescrito en vim");
+    t.see("escrito en vim");
+    t.key(Key::Escape, false);
+    t.type_text(":wq");
+    t.key(Key::Enter, false);
+    t.see("cerrado");
+    assert!(!t.status.modes.alt_screen);
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), "escrito en vim\n");
+    std::fs::remove_file(file).unwrap();
+}
+
+#[test]
+fn less_pagina_y_sale() {
+    let mut t = Terminal::run("seq 1 200 | less; echo cerrado");
+    t.see("23");
+    t.key(Key::Char(' '), false);
+    t.see("46");
+    t.type_text("q");
+    t.see("cerrado");
+}
+
+#[test]
+fn top_dibuja_y_sale() {
+    let mut t = Terminal::run("top; echo cerrado");
+    t.see("PID");
+    t.type_text("q");
+    t.wait("fin", |t| t.status.exited.is_some());
+}
+
+#[test]
+fn historial_y_desplazamiento() {
+    let mut t = Terminal::run("seq 1 100; echo fin; read x");
+    t.see("fin");
+    t.session.scroll(-1000);
+    t.wait("inicio", |t| t.status.scroll_offset > 0 && t.frame.rows[0].text() == "1");
+    t.session.scroll_to_bottom();
+    t.wait("final", |t| t.status.scroll_offset == 0 && t.screen().contains("fin"));
+}
+
+#[test]
+fn las_filas_sin_dibujar_siguen_marcadas() {
+    // Con la ventana tapada se pide la pantalla pero no se llega a dibujar.
+    let mut t = Terminal::run("echo uno; read x");
+    t.see("uno");
+    assert!(t.frame.rows[0].dirty);
+    t.status = t.session.snapshot(&mut t.frame);
+    assert!(t.frame.rows[0].dirty, "se perdió la marca de una fila no dibujada");
+    // Tras dibujar, la interfaz la limpia y no vuelve si nada cambia.
+    t.frame.rows.iter_mut().for_each(|r| r.dirty = false);
+    t.session.snapshot(&mut t.frame);
+    assert!(!t.frame.rows[0].dirty);
+}
