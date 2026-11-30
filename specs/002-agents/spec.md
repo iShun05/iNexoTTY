@@ -32,7 +32,7 @@ Petición del usuario: gestionar sus agentes de IA y su consumo desde la termina
 |---|---|
 | v0.6 | A1, A2 y A5 (estado por actividad) |
 | v0.7 | A3 y estado fiable (ganchos opcionales) |
-| v0.8 | A4 con Claude Code y Codex; Antigravity si se verifica |
+| v0.9 | A4 con Claude Code y Codex; Antigravity si se verifica |
 | después | A6 |
 
 ## Relación con el ecosistema
@@ -44,3 +44,4 @@ Controlar o responder a agentes automáticamente, coste en dinero, narrador por 
 ## Preguntas abiertas
 1. ¿Qué historias entran y en qué orden?
 2. ¿Se permite leer los registros locales para A4?
+- 2026-11-30: v0.8 se usó para el icono nuevo; A4 pasa a v0.9.

@@ -1,5 +1,15 @@
 # Historial de iNexoTTY
 
+## v0.8 — 2026-11-30
+
+**Cambiado** (macOS)
+
+- **Icono nuevo.** Familia «Pliegue» en matriz de puntos: el prompt y el cursor en menta sobre negro.
+
+**Archivos y pruebas**
+
+- `assets/logo.png`, `assets/logo.svg`. Sin cambios de funcionamiento.
+
 ## v0.7 — 2026-11-30
 
 **Cambiado** (macOS)

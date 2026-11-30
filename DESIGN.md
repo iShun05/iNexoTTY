@@ -36,3 +36,6 @@ Interfaz con la fuente del sistema: 15 entrada, 13 filas, 12 controles, 11 metad
 | Barra lateral | 220 ms |
 
 Salida cúbica, sin rebotes.
+
+## Logotipo
+Familia «Pliegue»: matriz de 21×21 puntos sobre negro, en un cuadrado redondeado (824 en un lienzo de 1024). Dos tamaños de punto, rejilla apagada al 13 %, luz desde arriba a la izquierda y menta `#9ee6c8` como único acento. iNexo son dos lazos que se unen en un nudo menta; iNexoTTY, el prompt con cursor menta; la herramienta, una entrada que tras la banda menta se abre en tres. La fuente de cada app es su `assets/logo.svg`.
