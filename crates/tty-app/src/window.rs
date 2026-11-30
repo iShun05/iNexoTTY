@@ -11,6 +11,7 @@ use std::{
 
 use tty_config::{Config, THEMES, Theme};
 use tty_core::{
+    environment::inherited_to_remove,
     input::{Key, MouseAction, MouseButton as Button, Mods, encode_key, encode_mouse, encode_paste, paste_needs_confirmation},
     layout::{Axis, Closed, Direction, PaneId, Rect, Workspace},
     palette::{Action, Palette},
@@ -163,6 +164,8 @@ impl App {
             command.args = args.to_vec();
         }
         command.cwd = cwd.filter(|d| d.is_dir()).or_else(|| std::env::var_os("HOME").map(PathBuf::from));
+        let inherited: Vec<String> = std::env::vars_os().filter_map(|(k, _)| k.into_string().ok()).collect();
+        command.env_remove = inherited_to_remove(inherited.iter().map(String::as_str));
         command.env = vec![
             ("COLORTERM".into(), "truecolor".into()),
             ("TERM_PROGRAM".into(), "iNexoTTY".into()),

@@ -30,6 +30,16 @@ Sin probar a mano: recarga del tema al guardar el archivo, ⌘↓, los temas `po
 
 La búsqueda vuelve a leer todo el historial en cada pulsación y trabaja fila a fila.
 
+## v0.5 (2026-11-30, macOS)
+Mejoras pedidas antes de seguir con otras plataformas, a partir de una captura de Claude Code dentro de la app.
+
+| Comprobación | Resultado |
+|---|---|
+| Pruebas automáticas | 55 correctas; las del núcleo, 30 veces seguidas |
+| Bloques y líneas entre filas, ⏺ sin color | comprobado por píxeles en dibujo fuera de pantalla; sin ver en la app instalada |
+| Variables de agente heredadas → recibidas por la shell | 40 → 0 |
+| Arranque con carga media ≈ 9 | 287–346 ms (no cumple 250 ms en estas condiciones) |
+
 ## Pendiente
 T023 Linux · T024 Windows · T025 matriz en tres plataformas.
 

@@ -20,6 +20,8 @@ pub struct Command {
     pub args: Vec<String>,
     pub cwd: Option<PathBuf>,
     pub env: Vec<(String, String)>,
+    /// Variables heredadas que no deben llegar al programa.
+    pub env_remove: Vec<String>,
 }
 
 impl Command {
@@ -67,6 +69,9 @@ pub fn spawn(command: &Command, cols: u16, rows: u16) -> io::Result<Spawned> {
     };
     if let Some(cwd) = &command.cwd {
         builder.cwd(cwd);
+    }
+    for key in &command.env_remove {
+        builder.env_remove(key);
     }
     builder.env("TERM", "xterm-256color");
     for (key, value) in &command.env {

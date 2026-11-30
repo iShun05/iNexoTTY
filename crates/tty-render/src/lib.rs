@@ -2,11 +2,12 @@
 //! caracteres anchos van solos) para que una fuente de respaldo no desplace el resto.
 //! Solo se vuelven a componer las filas que cambian.
 
+mod glyphs;
 mod rects;
 
 use glyphon::{
     Attrs, Buffer, Cache, Color as GColor, Family, FontSystem, Metrics, Resolution, Shaping,
-    Style, SwashCache, TextArea, TextAtlas, TextBounds, TextRenderer, Viewport, Weight, Wrap,
+    Style, SwashCache, TextArea, TextAtlas, TextBounds, TextRenderer, Viewport, Weight, Wrap, cosmic_text::fontdb,
 };
 use rects::{Instance, Rects};
 use std::collections::HashMap;
@@ -60,6 +61,8 @@ struct Look {
     color: Rgb,
     bold: bool,
     italic: bool,
+    /// Fuente de símbolos para forzar la presentación como texto.
+    symbol: Option<&'static str>,
 }
 
 /// En este macOS la fuente china que `cosmic-text` pide por defecto (PingFang) no
@@ -67,6 +70,15 @@ struct Look {
 fn is_han(text: &str) -> bool {
     cfg!(target_os = "macos")
         && text.chars().next().is_some_and(|c| matches!(c, '\u{3400}'..='\u{9fff}' | '\u{f900}'..='\u{faff}'))
+}
+
+/// Fuentes de macOS con símbolos en blanco y negro.
+const SYMBOL_FONTS: [&str; 4] = ["Apple Symbols", "STIX Two Math", "Zapf Dingbats", "Hiragino Sans"];
+
+/// El texto si es exactamente un carácter.
+fn single(text: &str) -> Option<char> {
+    let mut chars = text.chars();
+    chars.next().filter(|_| chars.next().is_none())
 }
 
 /// Convierte un índice de la paleta de 256 colores.
@@ -131,6 +143,8 @@ pub struct GridRenderer {
     panes: HashMap<PaneId, Rows>,
     cell: (f32, f32),
     stale: bool,
+    /// Fuente elegida para cada símbolo ya consultado.
+    symbols: HashMap<char, Option<&'static str>>,
 }
 
 impl GridRenderer {
@@ -163,6 +177,7 @@ impl GridRenderer {
             panes: HashMap::new(),
             cell: (1.0, 1.0),
             stale: true,
+            symbols: HashMap::new(),
         };
         renderer.measure();
         renderer
@@ -215,6 +230,35 @@ impl GridRenderer {
             .unwrap_or(self.font_px() * 0.6);
         self.cell = (width, metrics.line_height);
         self.stale = true;
+        self.symbols.clear();
+    }
+
+    fn has_glyph(&mut self, family: &str, c: char) -> bool {
+        let query = fontdb::Query { families: &[fontdb::Family::Name(family)], ..fontdb::Query::default() };
+        let Some(id) = self.fonts.db().query(&query) else { return false };
+        self.fonts
+            .get_font(id, Weight::NORMAL)
+            .is_some_and(|font| font.as_swash().charmap().map(c) != 0)
+    }
+
+    /// Los símbolos de ancho 1 se piden como texto (los emoji ocupan 2 celdas). Si
+    /// la fuente elegida no los tiene, la sustitución automática daría el emoji en
+    /// color: se busca antes una fuente de símbolos.
+    fn symbol_family(&mut self, c: char) -> Option<&'static str> {
+        if !('\u{2190}'..='\u{2BFF}').contains(&c) {
+            return None;
+        }
+        if let Some(found) = self.symbols.get(&c) {
+            return *found;
+        }
+        let family = self.font.family.clone();
+        let found = if self.has_glyph(&family, c) {
+            None
+        } else {
+            SYMBOL_FONTS.into_iter().find(|name| self.has_glyph(name, c))
+        };
+        self.symbols.insert(c, found);
+        found
     }
 
     /// Compone un texto anclado, con ancho fijo por celda salvo que se pida natural.
@@ -230,7 +274,11 @@ impl GridRenderer {
         let base = Attrs::new().family(Family::Name(family));
         buffer.set_rich_text(
             spans.iter().map(|(s, look)| {
-                let name = if is_han(s) { Family::Name("Hiragino Sans GB") } else { Family::Name(family) };
+                let name = match look.symbol {
+                    Some(symbol) => Family::Name(symbol),
+                    None if is_han(s) => Family::Name("Hiragino Sans GB"),
+                    None => Family::Name(family),
+                };
                 let attrs = Attrs::new()
                     .family(name)
                     .color(GColor::rgb(look.color.0, look.color.1, look.color.2))
@@ -250,14 +298,19 @@ impl GridRenderer {
         let mut segments: Vec<Segment> = Vec::new();
         let mut open = false;
         for (col, cell) in row.cells.iter().enumerate().filter(|(_, c)| c.width != 0) {
-            let look = Look { color: cell_colors(&self.theme, cell).0, bold: cell.attrs.bold, italic: cell.attrs.italic };
-            let text = if cell.text.is_empty() { " " } else { &cell.text };
+            let mut look = Look { color: cell_colors(&self.theme, cell).0, bold: cell.attrs.bold, italic: cell.attrs.italic, symbol: None };
+            let drawn = single(&cell.text).is_some_and(|c| glyphs::shapes(c, 8.0, 16.0, 1.0).is_some());
+            let text = if cell.text.is_empty() || drawn { " " } else { &cell.text };
+            // Un símbolo que la fuente elegida no tiene va solo y anclado a su celda.
+            let symbol = single(text).filter(|c| !c.is_ascii() && cell.width == 1).and_then(|c| self.symbol_family(c));
             let wide = cell.width == 2;
-            if wide || !open {
-                let natural = wide && !text.is_ascii();
+            let alone = wide || symbol.is_some();
+            if alone || !open {
+                let natural = alone && !text.is_ascii();
                 segments.push((col, natural, Vec::new()));
-                open = !wide;
+                open = !alone;
             }
+            look.symbol = symbol;
             let Some((_, _, spans)) = segments.last_mut() else { continue };
             match spans.last_mut() {
                 Some((s, l)) if *l == look => s.push_str(text),
@@ -290,7 +343,7 @@ impl GridRenderer {
     }
 
     fn label(&mut self, text: &str, color: Rgb, x: f32, y: f32, clip: Rect) -> Label {
-        let look = Look { color, bold: false, italic: false };
+        let look = Look { color, bold: false, italic: false, symbol: None };
         (x, y, clip, self.compose(&[(text.to_owned(), look)], false))
     }
 
@@ -314,6 +367,11 @@ impl GridRenderer {
                 }
                 if pane.selected.is_some_and(|f| f(x as u16, y as u16)) {
                     below.push(self.rect(size, [px, py, width, ch], self.theme.selection, 0.75));
+                }
+                if let Some(list) = single(&cell.text).and_then(|c| glyphs::shapes(c, width, ch, line)) {
+                    for s in list {
+                        below.push(self.rect(size, [px + s.x, py + s.y, s.w, s.h], fg, s.alpha));
+                    }
                 }
             }
         }

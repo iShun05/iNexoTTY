@@ -84,3 +84,12 @@ fn shell_de_acceso_por_defecto() {
     pty.input.write_all(b"echo marca-$((40+2))\n").unwrap();
     assert!(read_until(&pty, "marca-42").contains("marca-42"));
 }
+
+#[test]
+fn quita_variables_heredadas() {
+    // `CARGO_PKG_NAME` la hereda este proceso de prueba.
+    let mut command = Command::new("/bin/sh", &["-c", "echo \"[${CARGO_PKG_NAME-sin}]\""]);
+    command.env_remove.push("CARGO_PKG_NAME".into());
+    let pty = spawn(&command, 80, 24).unwrap();
+    assert!(read_until(&pty, "[sin]").contains("[sin]"));
+}

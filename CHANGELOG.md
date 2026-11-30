@@ -1,5 +1,21 @@
 # Historial de iNexoTTY
 
+## v0.5 — 2026-11-30
+
+**Corregido** (macOS)
+
+- **Dibujos de bloques deformados** (logos, marcos): quedaban huecos entre filas. La app dibuja ahora las líneas de caja y los bloques.
+- **Símbolos como ⏺ en color:** se muestran como texto con una fuente de símbolos.
+- **Entorno heredado:** si la app se abre desde un agente de programación u otra terminal, la shell nueva ya no recibe sus variables de sesión.
+
+**Límites conocidos**
+
+- Las líneas discontinuas, diagonales y dobles mixtas siguen dibujándose con la fuente.
+
+**Archivos y pruebas**
+
+- `crates/tty-render/src/glyphs.rs`, `crates/tty-core/src/environment.rs`, `tty-pty`. 55 pruebas en macOS, con comprobación de píxeles; corregida una prueba intermitente de la integración de zsh.
+
 ## v0.4 — 2026-11-30
 
 **Añadido** (macOS)

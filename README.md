@@ -2,7 +2,7 @@
 
 Terminal nativa, rápida y modular del ecosistema iNexo, escrita en Rust. El motor es libghostty-vt y el dibujo va por GPU.
 
-**Versión actual:** v0.4 · **Plataforma publicada:** macOS 13 o posterior, Apple Silicon (probada en macOS 27.2.1). Linux y Windows llegan en la fase 2.
+**Versión actual:** v0.5 · **Plataforma publicada:** macOS 13 o posterior, Apple Silicon (probada en macOS 27.2.1). Linux y Windows llegan en la fase 2.
 
 ## Descargar e instalar
 1. Descarga [iNexoTTY.zip](https://github.com/iShun05/iNexoTTY/releases/latest/download/iNexoTTY.zip) con una cuenta que tenga acceso al repositorio privado.
@@ -11,6 +11,7 @@ Terminal nativa, rápida y modular del ecosistema iNexo, escrita en Rust. El mot
 
 ## Funciones principales
 - Pestañas, divisiones y paleta de órdenes. Los paneles nuevos abren en el directorio del actual (si la shell lo anuncia).
+- Líneas de caja y bloques dibujados por la app, sin huecos con cualquier fuente.
 - Búsqueda en el historial sin distinguir mayúsculas ni tildes.
 - Salto entre órdenes (necesita la integración de la shell) y cinco temas sobre negro.
 - Pide confirmación antes de cerrar si hay un programa en marcha.
@@ -80,7 +81,8 @@ Con `INEXOTTY_SIGN_IDENTITY` se firma con tu certificado; sin ella, de forma loc
 ## Versiones y código fuente
 | Versión | Fecha | Cambios | Código |
 |---|---|---|---|
-| [`v0.4`](https://github.com/iShun05/iNexoTTY/releases/tag/v0.4) **(actual)** | 2026-11-30 | Búsqueda, salto entre órdenes y temas | [Ver código](https://github.com/iShun05/iNexoTTY/tree/v0.4) · [ZIP](https://github.com/iShun05/iNexoTTY/archive/refs/tags/v0.4.zip) |
+| [`v0.5`](https://github.com/iShun05/iNexoTTY/releases/tag/v0.5) **(actual)** | 2026-11-30 | Cajas y bloques sin huecos, símbolos como texto y entorno limpio | [Ver código](https://github.com/iShun05/iNexoTTY/tree/v0.5) · [ZIP](https://github.com/iShun05/iNexoTTY/archive/refs/tags/v0.5.zip) |
+| [`v0.4`](https://github.com/iShun05/iNexoTTY/releases/tag/v0.4) | 2026-11-30 | Búsqueda, salto entre órdenes y temas | [Ver código](https://github.com/iShun05/iNexoTTY/tree/v0.4) · [ZIP](https://github.com/iShun05/iNexoTTY/archive/refs/tags/v0.4.zip) |
 | [`v0.3`](https://github.com/iShun05/iNexoTTY/releases/tag/v0.3) | 2026-11-30 | Pestañas, divisiones y paleta | [Ver código](https://github.com/iShun05/iNexoTTY/tree/v0.3) · [ZIP](https://github.com/iShun05/iNexoTTY/archive/refs/tags/v0.3.zip) |
 | [`v0.2`](https://github.com/iShun05/iNexoTTY/releases/tag/v0.2) | 2026-11-30 | Salida masiva más rápida | [Ver código](https://github.com/iShun05/iNexoTTY/tree/v0.2) · [ZIP](https://github.com/iShun05/iNexoTTY/archive/refs/tags/v0.2.zip) |
 | [`v0.1`](https://github.com/iShun05/iNexoTTY/releases/tag/v0.1) | 2026-11-30 | Primera versión para macOS | [Ver código](https://github.com/iShun05/iNexoTTY/tree/v0.1) · [ZIP](https://github.com/iShun05/iNexoTTY/archive/refs/tags/v0.1.zip) |

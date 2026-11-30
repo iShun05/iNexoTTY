@@ -293,8 +293,13 @@ fn integracion_de_zsh_marca_ordenes_y_directorio() {
     let session = Session::spawn(command, SIZE, |size| GhosttyEngine::new(size, 100).map_err(|e| e.to_string()), || {}).unwrap();
     let mut t = Terminal { session, frame: Frame::default(), status: Status::default() };
     t.type_text(&format!("PS1='$ '; source '{script}'\n"));
-    t.type_text("cd /usr/share\necho uno\nseq 1 60\n");
-    t.wait("directorio", |t| t.status.cwd.as_deref() == Some(std::path::Path::new("/usr/share")) && t.screen().contains("60"));
+    t.type_text("cd /usr/share\necho uno\nseq 1 60\necho FI''N\n");
+    // El eco de lo tecleado no vale como señal: se espera la salida de la última
+    // orden y el prompt siguiente.
+    t.wait("directorio", |t| {
+        let lines: Vec<String> = t.frame.rows.iter().map(|r| r.text()).filter(|l| !l.is_empty()).collect();
+        t.status.cwd.as_deref() == Some(std::path::Path::new("/usr/share")) && lines.ends_with(&["FIN".into(), "$".into()])
+    });
     for expected in ["$ seq 1 60", "$ echo uno"] {
         t.session.jump_to_prompt(true);
         t.wait(expected, |t| t.frame.rows[0].text() == expected);

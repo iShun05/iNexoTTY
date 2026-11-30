@@ -38,12 +38,46 @@ fn fondos_cursor_seleccion_y_texto() {
     engine.feed("\x1b[1;32miNexoTTY\x1b[0m áéíóú ñ €\r\n\x1b[48;2;200;0;0m     \x1b[0m \x1b[4msubrayado\x1b[0m \x1b[7minverso\x1b[0m\r\n漢字かな한글 😀🚀 │┌─┐\r\nseleccionado\r\n$ ".as_bytes());
     let mut frame = Frame::default();
     engine.update(&mut frame);
+    let mut glyph_frame = Frame::default();
+    let mut glyph_engine = GhosttyEngine::new(Size { cols: 50, rows: 8 }, 100).unwrap();
+    glyph_engine.feed("\u{2588}\u{2588}\r\n\u{2588}\u{2588}\r\n\u{2502}\r\n\u{2502}\r\n\u{23fa} \u{2590}\u{259b}\u{2588}\u{2588}\u{2588}\u{259c}\u{258c}\r\n    \u{259d}\u{259c}\u{2588}\u{2588}\u{2588}\u{2588}\u{259b}\u{2598}\r\n\u{256d}\u{2500}\u{256e} \u{2554}\u{2550}\u{2557} \u{250f}\u{2501}\u{2513}\r\n\u{2570}\u{2500}\u{256f} \u{255a}\u{2550}\u{255d} \u{2517}\u{2501}\u{251b}".as_bytes());
+    glyph_engine.update(&mut glyph_frame);
     let selected = |_col: u16, row: u16| row == 3;
     let full = Rect { x: 0.0, y: 0.0, w: W as f32, h: H as f32 };
     let pane = Pane { id: 1, area: full, frame: &frame, selected: Some(&selected), marks: &[(0, 0, 7)], focused: true, preedit: "", banner: Some("Aviso de prueba") };
     let scene = Scene { panes: std::slice::from_ref(&pane), tabs: &[], active_tab: 0, palette: None };
     let view = texture.create_view(&Default::default());
     renderer.draw(&device, &queue, &view, (W, H), &scene).unwrap();
+
+    // Bloques y líneas: sin huecos entre filas; el símbolo ⏺ no sale en color.
+    {
+        let full = Rect { x: 0.0, y: 0.0, w: W as f32, h: H as f32 };
+        let pane = Pane { id: 9, area: full, frame: &glyph_frame, selected: None, marks: &[], focused: false, preedit: "", banner: None };
+        renderer.draw(&device, &queue, &view, (W, H), &Scene { panes: std::slice::from_ref(&pane), tabs: &[], active_tab: 0, palette: None }).unwrap();
+        if let Some(path) = std::env::var_os("INEXOTTY_PNG_GLYPHS") {
+            save(&device, &queue, &texture, extent, path);
+        }
+        let data = pixels(&device, &queue, &texture, extent);
+        let (cw, ch) = renderer.cell_size();
+        let margin = renderer.margin();
+        let at = |x: usize, y: usize| { let i = (y * W as usize + x) * 4; [data[i], data[i + 1], data[i + 2]] };
+        let x = (margin + cw) as usize;
+        for y in margin as usize..(margin + 2.0 * ch) as usize {
+            assert!(at(x, y)[0] > 200, "hueco en el bloque en y={y}");
+        }
+        let middle = (margin + cw / 2.0).round() as usize;
+        for y in (margin + 2.0 * ch) as usize..(margin + 4.0 * ch) as usize {
+            assert!((middle - 2..=middle + 2).any(|x| at(x, y)[0] > 100), "hueco en la línea en y={y}");
+        }
+        for y in (margin + 4.0 * ch) as usize..(margin + 5.0 * ch) as usize {
+            for x in margin as usize..(margin + cw) as usize {
+                let [r, g, b] = at(x, y);
+                assert!(r.abs_diff(g) < 40 && g.abs_diff(b) < 40, "símbolo en color en {x},{y}: {r},{g},{b}");
+            }
+        }
+        // Se vuelve a la escena principal para las comprobaciones finales.
+        renderer.draw(&device, &queue, &view, (W, H), &scene).unwrap();
+    }
 
     // Segunda imagen: pestañas, dos paneles y paleta.
     if let Some(path) = std::env::var_os("INEXOTTY_PNG_TABS") {
