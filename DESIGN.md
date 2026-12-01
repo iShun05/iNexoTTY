@@ -15,13 +15,13 @@ Lenguaje visual común del ecosistema iNexo. Se aplica primero en iNexoTTY (v0.7
 |---|---|
 | Marco de la ventana | texto al 5 % sobre negro |
 | Superficie de trabajo | negro del tema |
-| Texto principal / secundario / terciario / tenue | 94 / 74 / 54 / 36 % |
+| Texto principal / secundario / terciario / tenue | 94 / 74 / 54 / 44 % |
 | Línea fina | 8 % |
 | Relleno al pasar / seleccionado / control | 6 / 10 / 5 % |
 | Acento | verde del logo (cursor del tema) |
 
 ## Forma y espacio (puntos)
-Radios: control 7 · fila 9 · superficie 12 · flotante 14 · píldora completa. Rejilla de 4. Barra de título 36, barra lateral 248, margen exterior 8, margen de la terminal 12.
+Radios: control 7 · fila 9 · superficie 12 · flotante 14 · píldora completa. Rejilla de 4. Barra de título 36, barra lateral 248, margen exterior 8, margen de la terminal 15.
 
 ## Tipografía
 Interfaz con la fuente del sistema: 15 entrada, 13 filas, 12 controles, 11 metadatos. Terminal con la fuente monoespaciada elegida.
@@ -42,3 +42,11 @@ Salida cúbica, sin rebotes.
 
 ## Logotipo
 Familia «Pliegue»: matriz de 21×21 puntos sobre negro, en un cuadrado redondeado (824 en un lienzo de 1024). Dos tamaños de punto, rejilla apagada al 13 %, luz desde arriba a la izquierda y menta `#9ee6c8` como único acento. iNexo son dos lazos que se unen en un nudo menta; iNexoTTY, el prompt con cursor menta; la herramienta, una entrada que tras la banda menta se abre en tres. La fuente de cada app es su `assets/logo.svg`.
+
+## Refinamiento de la v0.19
+
+Las sesiones y modelos conservan su acción contextual en la misma fila. El acento marca la selección y destaca los valores en la vista de consumo. La geometría de dibujado y pulsación comparte los mismos rectángulos.
+
+- [Barras laterales de Apple](https://developer.apple.com/design/human-interface-guidelines/sidebars) · jerarquía clara y acciones principales visibles.
+- [Barras de herramientas de Apple](https://developer.apple.com/design/human-interface-guidelines/toolbars) · controles agrupados y pestañas integradas en el marco.
+- [Márgenes de terminal de Ghostty](https://ghostty.org/docs/config/reference#window-padding-x) · separación entre celdas y borde medida en puntos.

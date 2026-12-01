@@ -3,7 +3,7 @@
 
 use tty_config::Rgb;
 use tty_core::{
-    agents::{Agent, Entry, Filter, State},
+    agents::{Agent, Entry, Filter, SideAction, State},
     chrome::{Hit, Item, Kind, Layout},
     layout::Rect,
 };
@@ -85,7 +85,7 @@ impl GridRenderer {
             text: mix(chrome, fg, 0.94),
             secondary: mix(chrome, fg, 0.74),
             tertiary: mix(chrome, fg, 0.54),
-            faint: mix(chrome, fg, 0.36),
+            faint: mix(chrome, fg, 0.44),
             ink: fg,
             accent: self.theme.cursor,
         }
@@ -203,9 +203,12 @@ impl GridRenderer {
             }
             Kind::Control(action, text) => {
                 let over = hover.amount(Hit::Control(*action));
-                self.highlight(r, 0.04, over, self.pt(7.0), layer);
-                let label = self.ui_text(text, 12.0, false, t.secondary, r.w - pad * 2.0);
-                layer.labels.push(Label::left(label, r.x + pad, r, clip));
+                let compact = matches!(action, SideAction::SessionUsage(_) | SideAction::UnloadModel(_));
+                let primary = matches!(action, SideAction::GlobalUsage | SideAction::LocalModel(_));
+                self.highlight(r, if compact || primary { 0.045 } else { 0.0 }, over, self.pt(6.0), layer);
+                let color = if matches!(action, SideAction::GlobalUsage) { t.accent } else if primary { t.text } else { t.secondary };
+                let label = self.ui_text(text, if compact { 10.5 } else { 12.0 }, primary, color, r.w - if compact { pad } else { 2.0 * pad });
+                layer.labels.push(if compact { Label::centered(label, r, clip) } else { Label::left(label, r.x + pad, r, clip) });
             }
             Kind::Launch(agent) => {
                 let over = hover.amount(Hit::Launch(*agent));
@@ -231,7 +234,11 @@ impl GridRenderer {
         let pad = self.pt(8.0);
         let radius = self.pt(9.0);
         let over = hover.amount(Hit::Session(entry.pane));
-        self.highlight(r, if entry.focused { 0.09 } else { 0.0 }, over, radius, layer);
+        self.highlight(r, if entry.focused { 0.08 } else { 0.0 }, over, radius, layer);
+        if entry.focused {
+            let mark = Rect { x: r.x + self.pt(2.0), y: r.y + self.pt(10.0), w: self.pt(2.0), h: r.h - self.pt(20.0) };
+            layer.shapes.push(self.fill(mark, t.accent, 0.9, mark.w / 2.0));
+        }
         let side = self.pt(26.0);
         let icon = Rect { x: r.x + pad, y: r.y + (r.h - side) / 2.0, w: side, h: side };
         self.badge(entry.agent, icon, 13.0, clip, layer);
@@ -286,7 +293,11 @@ impl GridRenderer {
         layer.shapes.push(self.fill(split, t.tertiary, 1.0, 0.0));
 
         if !layout.tabs.is_empty() {
-            layer.shapes.push(self.tint(highlight, t.ink, 0.10, radius));
+            layer.shapes.push(self.tint(highlight, t.ink, 0.09, radius));
+            if highlight.w > self.pt(18.0) {
+                let underline = Rect { x: highlight.x + self.pt(8.0), y: highlight.y + highlight.h - stroke, w: highlight.w - self.pt(16.0), h: stroke };
+                layer.shapes.push(self.fill(underline, t.accent, 0.75, stroke / 2.0));
+            }
         }
         for (i, (tab, &r)) in tabs.iter().zip(&layout.tabs).enumerate() {
             let over = hover.amount(Hit::Tab(i)).max(hover.amount(Hit::CloseTab(i)));
@@ -397,7 +408,11 @@ impl GridRenderer {
                 let mark = Rect { x: area.x, y: area.y + self.pt(9.0), w: self.pt(3.0), h: area.h - self.pt(18.0) };
                 layer.shapes.push(self.fill(mark, t.accent, a, mark.w / 2.0));
             }
-            let hint = self.ui_text(shortcut, 12.0, false, fade(t.tertiary), area.w / 2.0);
+            if palette.read_only && i % 2 == 0 {
+                layer.shapes.push(self.tint(area, t.ink, 0.035 * a, self.pt(6.0)));
+            }
+            let hint_color = if palette.read_only && !shortcut.is_empty() { t.accent } else { t.tertiary };
+            let hint = self.ui_text(shortcut, 12.0, palette.read_only, fade(hint_color), area.w / 2.0);
             let hint_x = area.x + area.w - self.pt(12.0) - hint.width;
             let color = if selected { t.text } else { t.secondary };
             let label = self.ui_text(name, 13.0, selected, fade(color), hint_x - area.x - self.pt(24.0));

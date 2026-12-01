@@ -1,5 +1,13 @@
 # Historial de iNexoTTY
 
+## v0.19 — 2026-12-01
+
+**Afecta a macOS**
+
+- Barra lateral más compacta. El botón de uso acompaña a cada sesión y el botón de liberar RAM comparte la fila del modelo.
+- Pestañas más cortas, con acento de selección que acompaña a la animación existente.
+- Más margen interior en la terminal y valores destacados en el panel de consumo.
+
 ## v0.18 — 2026-12-01
 
 **Afecta a macOS**

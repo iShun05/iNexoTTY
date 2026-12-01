@@ -16,7 +16,7 @@ const TRAFFIC_LIGHTS: f32 = 78.0;
 const CONTROL: f32 = 24.0;
 /// Centro vertical de los botones de la ventana.
 const CONTROL_Y: f32 = 14.0;
-const TAB_MAX: f32 = 220.0;
+const TAB_MAX: f32 = 168.0;
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Kind {
@@ -117,7 +117,8 @@ impl Layout {
             let (pad, inner) = (px(10.0), width - px(20.0));
             let x = sidebar.x + pad;
             let mut y = sidebar.y + px(4.0) - input.scroll;
-            for row in input.rows {
+            let mut rows = input.rows.iter().peekable();
+            while let Some(row) = rows.next() {
                 let mut push = |kind, rect| items.push(Item { kind, rect });
                 match row {
                     Row::Filters(counts) => {
@@ -139,8 +140,13 @@ impl Layout {
                         y += px(28.0);
                     }
                     Row::Session(entry) => {
-                        push(Kind::Session(entry.clone()), Rect { x, y, w: inner, h: px(46.0) });
-                        y += px(50.0);
+                        let usage = matches!(rows.peek(), Some(Row::Control(SideAction::SessionUsage(pane), _)) if *pane == entry.pane);
+                        let button = if usage { px(42.0) } else { 0.0 };
+                        push(Kind::Session(entry.clone()), Rect { x, y, w: inner - button, h: px(42.0) });
+                        if usage && let Some(Row::Control(action, name)) = rows.next() {
+                            push(Kind::Control(*action, name.clone()), Rect { x: x + inner - button, y: y + px(8.0), w: button, h: px(26.0) });
+                        }
+                        y += px(46.0);
                     }
                     Row::Empty => {
                         push(Kind::Empty, Rect { x, y, w: inner, h: px(40.0) });
@@ -157,6 +163,16 @@ impl Layout {
                     Row::Dossier(dossier) => {
                         push(Kind::Dossier(dossier.clone()), Rect { x, y, w: inner, h: px(40.0) });
                         y += px(44.0);
+                    }
+                    Row::Control(action @ SideAction::LocalModel(index), label)
+                        if matches!(rows.peek(), Some(Row::Control(SideAction::UnloadModel(next), _)) if next == index) =>
+                    {
+                        let button = px(72.0);
+                        push(Kind::Control(*action, label.clone()), Rect { x, y, w: inner - button - px(4.0), h: px(30.0) });
+                        if let Some(Row::Control(unload, name)) = rows.next() {
+                            push(Kind::Control(*unload, name.clone()), Rect { x: x + inner - button, y: y + px(2.0), w: button, h: px(26.0) });
+                        }
+                        y += px(34.0);
                     }
                     Row::Control(action, label) => {
                         push(Kind::Control(*action, label.clone()), Rect { x, y, w: inner, h: px(28.0) });
@@ -278,6 +294,32 @@ mod tests {
         assert_eq!((half.sidebar.x, half.content.x), (-124.0, 124.0));
         // En ventanas estrechas no se muestra.
         assert!(layout(300.0, 1.0, 1, &rows).items.is_empty());
+    }
+
+    #[test]
+    fn acciones_contextuales_comparten_fila_y_conservan_su_destino() {
+        let rows = [
+            Row::Session(Entry {
+                pane: 7, project: "demo".into(), title: "Terminal".into(),
+                agent: None, state: None, since: String::new(), focused: true,
+            }),
+            Row::Control(SideAction::SessionUsage(7), "Uso".into()),
+            Row::Control(SideAction::LocalModel(0), "Modelo".into()),
+            Row::Control(SideAction::UnloadModel(0), "Liberar RAM".into()),
+        ];
+        let layout = layout(1000.0, 1.0, 1, &rows);
+        for (pair, hits) in layout.items.chunks_exact(2).zip([
+            [Hit::Session(7), Hit::Control(SideAction::SessionUsage(7))],
+            [Hit::Control(SideAction::LocalModel(0)), Hit::Control(SideAction::UnloadModel(0))],
+        ]) {
+            assert!(pair[0].rect.x + pair[0].rect.w <= pair[1].rect.x);
+            assert!(pair[1].rect.y + pair[1].rect.h <= pair[0].rect.y + pair[0].rect.h);
+            for (item, hit) in pair.iter().zip(hits) {
+                let (x, y) = center(item.rect);
+                assert_eq!(layout.hit(x, y), hit);
+            }
+        }
+        assert_eq!(layout.items.len(), 4);
     }
 
     #[test]

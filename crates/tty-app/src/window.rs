@@ -1173,7 +1173,7 @@ impl App {
         let mut rows: Vec<_> = rows.into_iter().flat_map(|row| {
             let extra = match &row {
                 SideRow::Session(entry) => Some(SideRow::Control(
-                    SideAction::SessionUsage(entry.pane), "Consumo de esta terminal".into(),
+                    SideAction::SessionUsage(entry.pane), "Uso".into(),
                 )),
                 _ => None,
             };
@@ -1183,7 +1183,7 @@ impl App {
         rows.push(SideRow::Control(SideAction::RefreshModels, self.model_status.clone()));
         for (index, model) in self.local_models.iter().enumerate() {
             rows.push(SideRow::Control(SideAction::LocalModel(index), model.clone()));
-            rows.push(SideRow::Control(SideAction::UnloadModel(index), format!("Liberar de RAM · {model}")));
+            rows.push(SideRow::Control(SideAction::UnloadModel(index), "Liberar RAM".into()));
         }
         rows
     }

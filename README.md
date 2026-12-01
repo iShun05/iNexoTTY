@@ -3,7 +3,7 @@
 <p align="center">Terminal nativa, rápida y modular, escrita en Rust, con libghostty-vt y dibujo por GPU.</p>
 <p align="center">[iNexo](https://github.com/iShun05/Nexo) · **iNexoTTY** · [iRelevo](https://github.com/iShun05/iRelevo)</p>
 <p align="center"><img src="docs/captura.png" width="900" alt="iNexoTTY con datos de ejemplo"></p>
-**Versión actual:** v0.18 · **Plataforma publicada:** macOS 13 o posterior, Apple Silicon (probada en macOS 27.2.1). Linux y Windows llegan en la fase 2.
+**Versión actual:** v0.19 · **Plataforma publicada:** macOS 13 o posterior, Apple Silicon (probada en macOS 27.2.1). Linux y Windows llegan en la fase 2.
 
 ## Descargar e instalar
 1. Descarga [iNexoTTY.zip](https://github.com/iShun05/iNexoTTY/releases/latest/download/iNexoTTY.zip).
@@ -37,11 +37,11 @@
 
 ## Modelos locales y consumo
 
-En macOS, abre la barra lateral con ⌘B. **Modelos locales · Ollama** aparece debajo de **Nueva sesión** y lista los modelos instalados de un Ollama activo en `127.0.0.1:11434`. Selecciona un modelo para abrir su terminal de conversación. **Liberar de RAM** detiene su carga en Ollama y conserva los pesos en disco. Si otro panel vuelve a consultar el modelo, Ollama lo carga de nuevo.
+En macOS, abre la barra lateral con ⌘B. **Modelos locales · Ollama** aparece debajo de **Nueva sesión** y lista los modelos instalados de un Ollama activo en `127.0.0.1:11434`. Selecciona un modelo para abrir su terminal de conversación. **Liberar RAM** detiene su carga en Ollama y conserva los pesos en disco. Si otro panel vuelve a consultar el modelo, Ollama lo carga de nuevo.
 
 Un modelo compatible puede proponer leer una URL HTTPS pública, crear un archivo nuevo en el directorio de trabajo o abrir el navegador, Finder, Calculator o TextEdit, y mostrar un elemento de la carpeta de trabajo en Finder. La terminal muestra la operación y pide un código nuevo para autorizar cada propuesta. El historial de consumo guarda cifras, sin registrar las conversaciones.
 
-**Consumo global** muestra los procesos de las terminales, memoria compartida comunicada por Ollama, los tokens de sesiones locales y los recuentos disponibles de Claude Code y Codex. **Consumo de esta terminal** muestra el árbol de procesos y, para un chat local, sus propios tokens. Los procesos de Ollama se comparten entre chats. El ajuste TOML `usage_history = false` pausa el registro de muestras. El historial se recorre con ↑/↓ o la rueda.
+**Consumo global** muestra los procesos de las terminales, memoria compartida comunicada por Ollama, los tokens de sesiones locales y los recuentos disponibles de Claude Code y Codex. **Uso** junto a cada terminal muestra el árbol de procesos y, para un chat local, sus propios tokens. Los procesos de Ollama se comparten entre chats. El ajuste TOML `usage_history = false` pausa el registro de muestras. El historial se recorre con ↑/↓ o la rueda.
 
 La búsqueda reconoce frases partidas por el ancho del panel. Si hay un programa activo, macOS muestra botones explícitos para cancelar o cerrar.
 
@@ -133,7 +133,8 @@ Con `INEXOTTY_SIGN_IDENTITY` se firma con tu certificado; sin ella, de forma loc
 ## Versiones y código fuente
 | Versión | Fecha | Cambios | Código |
 |---|---|---|---|
-| [`v0.18`](https://github.com/iShun05/iNexoTTY/releases/tag/v0.18) **(actual)** | 2026-12-01 | Modelos locales, consumo y búsqueda mejorada | [Ver código](https://github.com/iShun05/iNexoTTY/tree/v0.18) · [ZIP](https://github.com/iShun05/iNexoTTY/archive/refs/tags/v0.18.zip) |
+| [`v0.19`](https://github.com/iShun05/iNexoTTY/releases/tag/v0.19) **(actual)** | 2026-12-01 | Pestañas, barra lateral y consumo más legibles | [Ver código](https://github.com/iShun05/iNexoTTY/tree/v0.19) · [ZIP](https://github.com/iShun05/iNexoTTY/archive/refs/tags/v0.19.zip) |
+| [`v0.18`](https://github.com/iShun05/iNexoTTY/releases/tag/v0.18) | 2026-12-01 | Modelos locales, consumo y búsqueda mejorada | [Ver código](https://github.com/iShun05/iNexoTTY/tree/v0.18) · [ZIP](https://github.com/iShun05/iNexoTTY/archive/refs/tags/v0.18.zip) |
 | [`v0.17`](https://github.com/iShun05/iNexoTTY/releases/tag/v0.17) | 2026-12-01 | Arranque más rápido | [Ver código](https://github.com/iShun05/iNexoTTY/tree/v0.17) · [ZIP](https://github.com/iShun05/iNexoTTY/archive/refs/tags/v0.17.zip) |
 | [`v0.16`](https://github.com/iShun05/iNexoTTY/releases/tag/v0.16) | 2026-12-01 | Menos CPU con salida continua | [Ver código](https://github.com/iShun05/iNexoTTY/tree/v0.16) · [ZIP](https://github.com/iShun05/iNexoTTY/archive/refs/tags/v0.16.zip) |
 | [`v0.15`](https://github.com/iShun05/iNexoTTY/releases/tag/v0.15) | 2026-12-01 | Salida masiva mucho más rápida | [Ver código](https://github.com/iShun05/iNexoTTY/tree/v0.15) · [ZIP](https://github.com/iShun05/iNexoTTY/archive/refs/tags/v0.15.zip) |

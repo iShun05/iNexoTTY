@@ -27,7 +27,7 @@ pub use ui::{Hover, Palette, SideView, TabLabel};
 pub use glyphon::FontSystem as Fonts;
 
 /// Margen interior de la terminal, en puntos.
-pub const MARGIN: f32 = 12.0;
+pub const MARGIN: f32 = 15.0;
 /// Radio de la superficie de trabajo.
 const SURFACE_RADIUS: f32 = 12.0;
 const CURSOR_GLIDE: Duration = Duration::from_millis(70);
