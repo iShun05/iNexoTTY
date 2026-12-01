@@ -11,7 +11,7 @@ use std::{
 
 use tty_config::{Config, THEMES, Theme};
 use tty_core::{
-    agents::{self, Agent, Entry, Filter, Row as SideRow, State as AgentState},
+    agents::{self, Agent, Entry, Filter, Row as SideRow, SideAction, State as AgentState},
     chrome::{self, Hit, Layout},
     ecosystem::{self, Dossier},
     motion::Tween,
@@ -21,7 +21,7 @@ use tty_core::{
     links::{self, Link, Target},
     restore::Saved,
     palette::{Action, Palette},
-    search::columns_in_row,
+    search::columns_in_frame,
     selection::{Point, Selector},
     session::{Session, Status},
     usage,
@@ -41,7 +41,7 @@ use winit::{
     window::{CursorIcon, UserAttentionType, Window, WindowId},
 };
 
-use crate::keys;
+use crate::{keys, telemetry::{PaneTelemetry, TelemetryFrame, TelemetryHistory, TelemetrySampler}};
 
 /// Plazo para repetir la orden y confirmar un pegado o un cierre.
 const CONFIRM: Duration = Duration::from_secs(5);
@@ -76,7 +76,9 @@ pub enum Event {
     /// Otra app pide abrir una carpeta.
     OpenRequest,
     /// Terminó la lectura de los registros de uso.
-    Usage(Vec<(String, String)>),
+    Usage(u64, Vec<(String, String)>),
+    Telemetry(TelemetrySampler, TelemetryFrame),
+    Models(Result<(Vec<String>, Option<String>), String>),
 }
 
 struct Gpu {
@@ -113,6 +115,8 @@ struct PaneState {
     attention: bool,
     /// Directorio con el que se abrió, mientras la shell no anuncie otro.
     start_dir: Option<PathBuf>,
+    local_model: Option<String>,
+    counters: Option<PathBuf>,
 }
 
 /// Lo que se está arrastrando con el botón izquierdo, además de la selección.
@@ -161,6 +165,10 @@ pub struct App {
     /// Modo de medición: sale tras el primer fotograma con texto.
     bench: bool,
     first_frame_reported: bool,
+    input_bench: bool,
+    input_probe: Option<(PaneId, Instant, bool)>,
+    input_probe_at: Option<Instant>,
+    input_probes_sent: u8,
     proxy: EventLoopProxy<Event>,
     fonts: Option<JoinHandle<Fonts>>,
     config_path: Option<PathBuf>,
@@ -217,6 +225,17 @@ pub struct App {
     save_at: Option<Instant>,
     /// Panel de uso abierto; sin filas mientras se leen los registros.
     usage: Option<Vec<(String, String)>>,
+    usage_cursor: usize,
+    usage_request: u64,
+    telemetry: Option<TelemetrySampler>,
+    telemetry_at: Option<Instant>,
+    latest_usage: Option<TelemetryFrame>,
+    run_id: u64,
+    usage_title: String,
+    local_models: Vec<String>,
+    model_status: String,
+    models_available: bool,
+    models_pending: bool,
     dossiers: Vec<Dossier>,
     dossiers_at: Option<Instant>,
     // Mantiene vivo el observador de peticiones de apertura.
@@ -239,6 +258,10 @@ impl App {
             started,
             bench: std::env::var_os("INEXOTTY_BENCH").is_some(),
             first_frame_reported: false,
+            input_bench: std::env::var_os("INEXOTTY_INPUT_BENCH").is_some(),
+            input_probe: None,
+            input_probe_at: None,
+            input_probes_sent: 0,
             proxy,
             fonts: Some(fonts),
             config_path,
@@ -290,6 +313,17 @@ impl App {
             saved: None,
             save_at: None,
             usage: None,
+            usage_cursor: 0,
+            usage_request: 0,
+            telemetry: Some(TelemetrySampler::default()),
+            telemetry_at: None,
+            latest_usage: None,
+            run_id: std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_nanos() as u64,
+            usage_title: String::new(),
+            local_models: Vec::new(),
+            model_status: "Actualizar modelos".into(),
+            models_available: false,
+            models_pending: false,
             dossiers: Vec::new(),
             dossiers_at: None,
             _requests: None,
@@ -641,19 +675,103 @@ impl App {
         }
     }
 
-    /// Abre el panel de uso y lee los registros sin detener la interfaz.
+    fn history_path(&self) -> Option<PathBuf> {
+        self.session_path.as_ref()?.parent().map(|directory| directory.join("consumo.jsonl"))
+    }
+
     fn show_usage(&mut self) {
+        self.show_usage_for(None);
+    }
+
+    fn show_session_usage(&mut self, id: PaneId) {
+        self.show_usage_for(Some(id));
+    }
+
+    fn show_usage_for(&mut self, pane: Option<PaneId>) {
+        self.palette = None;
         self.usage = Some(Vec::new());
+        self.usage_cursor = 0;
+        self.usage_request += 1;
+        self.usage_title = pane
+            .and_then(|id| self.panes.get(&id))
+            .map_or_else(|| "Consumo global".to_owned(), |p| format!("Consumo · {}", Self::title_of(p)));
         self.motion.palette = Tween::still(0.0);
         let duration = self.duration(PALETTE_TIME);
         self.motion.palette.go(1.0, duration, Instant::now());
-        let (proxy, home) = (self.proxy.clone(), self.home.clone());
+        let proxy = self.proxy.clone();
+        let home = self.home.clone();
+        let request = self.usage_request;
+        let run = self.run_id;
+        let path = self.config.usage_history.then(|| self.history_path()).flatten();
+        let latest = self.latest_usage.clone();
         std::thread::spawn(move || {
-            let now = std::time::SystemTime::now();
-            let report = usage::collect(&home, now);
-            let _ = proxy.send_event(Event::Usage(usage::rows(&report, now)));
+            let agents = if pane.is_none() {
+                let now = std::time::SystemTime::now();
+                usage::rows(&usage::collect(&home, now), now)
+            } else {
+                Vec::new()
+            };
+            let rows = crate::usage_view::rows(path.as_deref(), latest.as_ref(), run, pane, agents);
+            let _ = proxy.send_event(Event::Usage(request, rows));
         });
         self.redraw();
+    }
+
+    fn token_usage(path: &std::path::Path) -> Option<tty_assistant::TokenUsage> {
+        serde_json::from_slice(&std::fs::read(path).ok()?).ok()
+    }
+
+    fn finish_counters(&self, id: PaneId, path: &std::path::Path) {
+        if self.config.usage_history
+            && let Some(history) = self.history_path()
+            && let Some(tokens) = Self::token_usage(path)
+        {
+            let Some(pane) = self.panes.get(&id) else { return };
+            let mut frame = TelemetryFrame {
+                run: self.run_id,
+                timestamp_unix_ms: std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_millis() as u64,
+                panes: vec![PaneTelemetry { pane_id: id, root_pid: pane.session.pid().unwrap_or_default(), ..PaneTelemetry::default() }],
+                ..TelemetryFrame::default()
+            };
+            frame.set_tokens(id, tokens.prompt, tokens.generated);
+            if let Err(error) = TelemetryHistory::append(&history, &frame) {
+                eprintln!("No se pudieron guardar los tokens finales: {error}");
+                return;
+            }
+        }
+        let _ = std::fs::remove_file(path);
+    }
+
+    fn sample_usage(&mut self) {
+        let Some(mut sampler) = self.telemetry.take() else { return };
+        let panes: Vec<_> = self.panes.iter().filter_map(|(&id, pane)| {
+            Some((id, pane.session.pid()?, pane.counters.clone()))
+        }).collect();
+        let path = self.config.usage_history.then(|| self.history_path()).flatten();
+        let proxy = self.proxy.clone();
+        let run = self.run_id;
+        let measure_models = self.models_available;
+        std::thread::spawn(move || {
+            let roots: Vec<_> = panes.iter().map(|(id, pid, _)| (*id, *pid)).collect();
+            let mut frame = sampler.sample(&roots);
+            frame.run = run;
+            if measure_models {
+                frame.model_bytes = tty_assistant::Chat::running_models().ok().map(|models| {
+                    models.iter().fold(0u64, |sum, model| sum.saturating_add(model.size))
+                });
+            }
+            for (id, _, file) in panes {
+                if let Some(tokens) = file.as_deref().and_then(Self::token_usage) {
+                    frame.set_tokens(id, tokens.prompt, tokens.generated);
+                }
+            }
+            if let Some(path) = path
+                && let Err(error) = TelemetryHistory::append(&path, &frame)
+            {
+                eprintln!("No se pudo guardar el historial de consumo: {error}");
+            }
+            let _ = proxy.send_event(Event::Telemetry(sampler, frame));
+        });
     }
 
     fn start_rename(&mut self, index: usize) {
@@ -752,6 +870,7 @@ impl App {
         self.workspace = workspace;
         if saved.sidebar {
             self.sidebar = true;
+            self.refresh_models(None);
             self.motion.sidebar = Tween::still(1.0);
             self.poll_soon();
         }
@@ -818,6 +937,10 @@ impl App {
 
     /// Lanza la sesión de un panel recién creado en el árbol.
     fn spawn_pane(&mut self, id: PaneId, cwd: Option<PathBuf>) -> Result<(), Box<dyn Error>> {
+        self.spawn_command(id, self.command(cwd), None, None)
+    }
+
+    fn spawn_command(&mut self, id: PaneId, command: Command, local_model: Option<String>, counters: Option<PathBuf>) -> Result<(), Box<dyn Error>> {
         // El programa arranca ya con el tamaño que tendrá su panel.
         let planned = self.content_area().zip(self.workspace.tab()).and_then(|(area, tab)| {
             let rect = tab.layout(area, 1.0).into_iter().find(|(pane, _)| *pane == id)?.1;
@@ -825,7 +948,6 @@ impl App {
         });
         let size = planned.unwrap_or(Size { cols: 80, rows: 24 });
         let (proxy, scrollback) = (self.proxy.clone(), self.config.scrollback);
-        let command = self.command(cwd);
         let start_dir = command.cwd.clone();
         let session = Session::spawn(
             command,
@@ -850,6 +972,8 @@ impl App {
             alerts: 0,
             attention: false,
             start_dir,
+            local_model,
+            counters,
         };
         self.panes.insert(id, pane);
         Ok(())
@@ -890,8 +1014,12 @@ impl App {
     }
 
     /// Cierra un panel; si tiene un programa en marcha pide repetir la orden.
+    fn pane_busy(pane: &PaneState) -> bool {
+        pane.status.exited.is_none() && (pane.local_model.is_some() || pane.session.busy())
+    }
+
     fn close_pane(&mut self, event_loop: &ActiveEventLoop, id: PaneId) {
-        let busy = self.panes.get(&id).is_some_and(|p| p.session.busy());
+        let busy = self.panes.get(&id).is_some_and(Self::pane_busy);
         if busy && !self.confirmed(Closing::Pane(id)) {
             return;
         }
@@ -900,6 +1028,9 @@ impl App {
 
     fn remove_pane(&mut self, event_loop: &ActiveEventLoop, id: PaneId) {
         let closed = self.workspace.close(id);
+        if let Some(path) = self.panes.get(&id).and_then(|pane| pane.counters.as_deref()) {
+            self.finish_counters(id, path);
+        }
         self.panes.remove(&id);
         match closed {
             Closed::Everything => event_loop.exit(),
@@ -909,13 +1040,48 @@ impl App {
     }
 
     fn close_window(&mut self, event_loop: &ActiveEventLoop) {
-        if self.panes.values().any(|p| p.session.busy()) && !self.confirmed(Closing::Window) {
+        if self.panes.values().any(Self::pane_busy) && !self.confirmed(Closing::Window) {
             return;
+        }
+        for (&id, pane) in &self.panes {
+            if let Some(path) = pane.counters.as_deref() {
+                self.finish_counters(id, path);
+            }
         }
         event_loop.exit();
     }
 
     fn confirmed(&mut self, what: Closing) -> bool {
+        #[cfg(target_os = "macos")]
+        {
+            use objc2::MainThreadMarker;
+            use objc2_app_kit::{NSAlert, NSAlertSecondButtonReturn};
+            use objc2_foundation::NSString;
+
+            let Some(main_thread) = MainThreadMarker::new() else { return false };
+            let (title, message) = match what {
+                Closing::Pane(id) => {
+                    let title = self.panes.get(&id).map(|pane| {
+                        pane.local_model.clone().or_else(|| {
+                            let argv = pane.session.foreground()?;
+                            std::path::Path::new(argv.first()?).file_name()?.to_str().map(str::to_owned)
+                        }).unwrap_or_else(|| Self::title_of(pane))
+                    }).unwrap_or_default();
+                    ("Cerrar panel", format!("Se interrumpirá el programa activo en «{title}»."))
+                }
+                Closing::Tab(_) => ("Cerrar pestaña", "Se interrumpirán los programas activos de la pestaña.".into()),
+                Closing::Window => ("Cerrar ventana", "Se interrumpirán los programas activos de la ventana.".into()),
+            };
+            let alert = NSAlert::new(main_thread);
+            alert.setMessageText(&NSString::from_str(title));
+            alert.setInformativeText(&NSString::from_str(&message));
+            let cancel = alert.addButtonWithTitle(&NSString::from_str("Cancelar"));
+            cancel.setKeyEquivalent(&NSString::from_str("\u{1b}"));
+            alert.addButtonWithTitle(&NSString::from_str(title));
+            alert.runModal() == NSAlertSecondButtonReturn
+        }
+        #[cfg(not(target_os = "macos"))]
+        {
         if self.pending_close.is_some_and(|(at, pending)| pending == what && at.elapsed() < CONFIRM) {
             self.pending_close = None;
             return true;
@@ -923,6 +1089,7 @@ impl App {
         self.pending_close = Some((Instant::now(), what));
         self.redraw();
         false
+        }
     }
 
     /// Avisa a los programas que piden saber si tienen el foco.
@@ -950,7 +1117,8 @@ impl App {
         for pane in self.panes.values_mut() {
             let agent = pane.session.foreground().and_then(|argv| Agent::detect(&argv));
             pane.status.last_output = pane.session.status().last_output;
-            let state = agent.map(|_| agents::classify(now, pane.status.last_output, pane.last_input));
+            let state = (agent.is_some() || pane.local_model.is_some())
+                .then(|| agents::classify(now, pane.status.last_output, pane.last_input));
             if agent != pane.agent || state != pane.agent_state {
                 pane.agent = agent;
                 pane.agent_state = state;
@@ -971,13 +1139,13 @@ impl App {
     }
 
     fn title_of(pane: &PaneState) -> String {
-        pane.status
+        pane.local_model.clone().or_else(|| pane.status
             .title
             .clone()
             .filter(|t| !t.is_empty())
             .or_else(|| pane.agent.map(|a| a.name().to_owned()))
             .or_else(|| pane.status.cwd.as_ref()?.file_name().map(|n| n.to_string_lossy().into_owned()))
-            .unwrap_or_else(|| "shell".into())
+            ).unwrap_or_else(|| "shell".into())
     }
 
     fn side_rows(&self) -> Vec<SideRow> {
@@ -995,12 +1163,29 @@ impl App {
                     title: Self::title_of(pane),
                     agent: pane.agent,
                     state: if pane.attention { Some(AgentState::Attention) } else { pane.agent_state },
-                    since: pane.agent.map(|_| agents::ago(pane.since.elapsed())).unwrap_or_default(),
+                    since: pane.agent_state.map(|_| agents::ago(pane.since.elapsed())).unwrap_or_default(),
                     focused: Some(id) == focused,
                 })
             })
             .collect();
-        agents::sidebar_rows(&entries, self.filter, &self.side_query, &self.installed, &self.dossiers)
+        let mut rows = agents::sidebar_rows(&entries, self.filter, &self.side_query, &self.installed, &self.dossiers);
+        rows.insert(2, SideRow::Control(SideAction::GlobalUsage, "Consumo global".into()));
+        let mut rows: Vec<_> = rows.into_iter().flat_map(|row| {
+            let extra = match &row {
+                SideRow::Session(entry) => Some(SideRow::Control(
+                    SideAction::SessionUsage(entry.pane), "Consumo de esta terminal".into(),
+                )),
+                _ => None,
+            };
+            std::iter::once(row).chain(extra)
+        }).collect();
+        rows.push(SideRow::Heading("Modelos locales · Ollama".into()));
+        rows.push(SideRow::Control(SideAction::RefreshModels, self.model_status.clone()));
+        for (index, model) in self.local_models.iter().enumerate() {
+            rows.push(SideRow::Control(SideAction::LocalModel(index), model.clone()));
+            rows.push(SideRow::Control(SideAction::UnloadModel(index), format!("Liberar de RAM · {model}")));
+        }
+        rows
     }
 
     fn toggle_sidebar(&mut self) {
@@ -1012,6 +1197,7 @@ impl App {
         self.motion.sidebar.go(if self.sidebar { 1.0 } else { 0.0 }, duration, Instant::now());
         if self.sidebar {
             self.dossiers_at = None;
+            self.refresh_models(None);
             self.poll_agents();
             self.poll_soon();
         } else {
@@ -1033,6 +1219,77 @@ impl App {
         }
     }
 
+    fn refresh_models(&mut self, unload: Option<String>) {
+        if self.models_pending {
+            return;
+        }
+        self.models_pending = true;
+        self.model_status = if unload.is_some() { "Liberando modelo…" } else { "Buscando modelos…" }.into();
+        let proxy = self.proxy.clone();
+        std::thread::spawn(move || {
+            let result = (|| {
+                let message = if let Some(model) = unload {
+                    tty_assistant::Chat::new(model.clone()).unload()?;
+                    if tty_assistant::Chat::running_models()?.iter().any(|running| running.name == model) {
+                        Some("El modelo sigue cargado · actualizar".into())
+                    } else {
+                        Some("Modelo liberado · actualizar".into())
+                    }
+                } else {
+                    None
+                };
+                Ok((tty_assistant::Chat::models()?, message))
+            })();
+            let _ = proxy.send_event(Event::Models(result));
+        });
+        self.redraw();
+    }
+
+    fn launch_model(&mut self, index: usize) {
+        let Some(model) = self.local_models.get(index).cloned() else { return };
+        let Some(data) = self.session_path.as_deref().and_then(std::path::Path::parent) else { return };
+        let cwd = self.focused_pane().and_then(|pane| pane.status.cwd.clone().or_else(|| pane.start_dir.clone()));
+        let mut command = self.command(cwd);
+        let program = match std::env::current_exe().ok().and_then(|path| path.into_os_string().into_string().ok()) {
+            Some(program) => program,
+            None => {
+                self.model_status = "No se pudo localizar iNexoTTY".into();
+                return;
+            }
+        };
+        let id = self.workspace.new_tab();
+        let stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_nanos();
+        let directory = data.join("local-counters");
+        if let Err(error) = std::fs::create_dir_all(&directory) {
+            self.workspace.close(id);
+            self.model_status = format!("No se pudieron preparar los contadores: {error}");
+            self.relayout();
+            return;
+        }
+        let counters = directory.join(format!("{stamp}-{id}.json"));
+        let Some(counter_arg) = counters.to_str() else {
+            self.workspace.close(id);
+            self.model_status = "Ruta de contadores no válida".into();
+            return;
+        };
+        command.program = Some(program);
+        command.kill_process_group = true;
+        if self.config.agent_bell {
+            command.env.push(("INEXOTTY_LOCAL_BELL".into(), "1".into()));
+        } else {
+            command.env_remove.push("INEXOTTY_LOCAL_BELL".into());
+        }
+        command.args = vec!["--local-chat".into(), model.clone(), counter_arg.into()];
+        match self.spawn_command(id, command, Some(model), Some(counters)) {
+            Ok(()) => self.report_focus_change(),
+            Err(error) => {
+                self.workspace.close(id);
+                self.model_status = format!("No se pudo abrir el modelo: {error}");
+            }
+        }
+        self.relayout();
+    }
+
     /// Cambia a la pestaña del panel y le da el foco.
     fn go_to(&mut self, id: PaneId) {
         self.refocus(|w, _| {
@@ -1047,7 +1304,7 @@ impl App {
     fn close_tab(&mut self, event_loop: &ActiveEventLoop, index: usize) {
         let Some(panes) = self.workspace.tabs.get(index).map(|t| t.panes()) else { return };
         let Some(&first) = panes.first() else { return };
-        let busy = panes.iter().any(|id| self.panes.get(id).is_some_and(|p| p.session.busy()));
+        let busy = panes.iter().any(|id| self.panes.get(id).is_some_and(Self::pane_busy));
         if busy {
             // El aviso se ve en la pestaña que se quiere cerrar.
             self.refocus(|w, _| w.select_tab(index));
@@ -1096,6 +1353,15 @@ impl App {
             }
             Hit::Session(pane) => self.go_to(pane),
             Hit::Launch(agent) => self.launch(agent),
+            Hit::Control(SideAction::GlobalUsage) => self.show_usage(),
+            Hit::Control(SideAction::SessionUsage(id)) => self.show_session_usage(id),
+            Hit::Control(SideAction::RefreshModels) => self.refresh_models(None),
+            Hit::Control(SideAction::LocalModel(index)) => self.launch_model(index),
+            Hit::Control(SideAction::UnloadModel(index)) => {
+                if let Some(model) = self.local_models.get(index).cloned() {
+                    self.refresh_models(Some(model));
+                }
+            }
             Hit::Search | Hit::Sidebar | Hit::Content => {}
         }
         self.redraw();
@@ -1296,6 +1562,11 @@ impl App {
     fn send(&mut self, bytes: Vec<u8>) {
         let had_paste = self.pending_paste.take().is_some();
         let had_close = self.pending_close.take().is_some();
+        if self.input_bench && bytes == b"x"
+            && let Some(id) = self.workspace.focused()
+        {
+            self.input_probe = Some((id, Instant::now(), false));
+        }
         let Some(pane) = self.focused_pane_mut() else { return };
         if pane.status.scroll_offset > 0 {
             pane.session.scroll_to_bottom();
@@ -1442,6 +1713,7 @@ impl App {
             && self.modifiers.shift_key()
             && keys::character(&event.key_without_modifiers()).is_some_and(|c| c.eq_ignore_ascii_case(&'p'))
         {
+            self.usage = None;
             self.palette = if self.palette.is_some() { None } else { Some(Palette::default()) };
             self.side_searching = false;
             self.motion.palette = Tween::still(0.0);
@@ -1451,10 +1723,16 @@ impl App {
             return;
         }
         if self.usage.is_some() {
-            // Cualquier tecla que no sea un modificador cierra el panel.
-            if !matches!(event.logical_key, WKey::Named(NamedKey::Shift | NamedKey::Control | NamedKey::Alt | NamedKey::Super)) {
-                self.usage = None;
-                self.redraw();
+            match &event.logical_key {
+                WKey::Named(NamedKey::ArrowDown) => self.scroll_usage(1),
+                WKey::Named(NamedKey::ArrowUp) => self.scroll_usage(-1),
+                WKey::Named(NamedKey::PageDown) => self.scroll_usage(8),
+                WKey::Named(NamedKey::PageUp) => self.scroll_usage(-8),
+                WKey::Named(NamedKey::Escape) => {
+                    self.usage = None;
+                    self.redraw();
+                }
+                _ => {}
             }
             return;
         }
@@ -1752,7 +2030,22 @@ impl App {
     }
 
     /// La rueda actúa sobre el panel bajo el puntero.
+    fn scroll_usage(&mut self, amount: isize) {
+        if let Some(rows) = &self.usage {
+            self.usage_cursor = self.usage_cursor.saturating_add_signed(amount).min(rows.len().saturating_sub(1));
+            self.redraw();
+        }
+    }
+
     fn wheel(&mut self, delta: MouseScrollDelta) {
+        if self.usage.is_some() {
+            let y = match delta {
+                MouseScrollDelta::LineDelta(_, y) => y,
+                MouseScrollDelta::PixelDelta(point) => point.y as f32,
+            };
+            self.scroll_usage(-y.signum() as isize);
+            return;
+        }
         let layout = self.current_layout();
         if layout.as_ref().is_some_and(|l| l.hit(self.mouse.x as f32, self.mouse.y as f32) != Hit::Content) {
             if let Some(layout) = layout {
@@ -1802,6 +2095,12 @@ impl App {
         let Some(pane) = self.panes.get_mut(&id) else { return };
         let previous_offset = pane.status.scroll_offset;
         pane.status = pane.session.snapshot(&mut pane.frame);
+        if let Some((probe, start, ready)) = self.input_probe.as_mut()
+            && *probe == id
+            && pane.status.last_output.is_some_and(|output| output >= *start)
+        {
+            *ready = true;
+        }
         if previous_offset != pane.status.scroll_offset {
             pane.selector.clear();
         }
@@ -1971,12 +2270,7 @@ impl App {
             .map(|id| {
                 let query = self.search.as_ref().filter(|s| s.0 == *id).map(|s| s.1.as_str());
                 let Some((query, pane)) = query.zip(self.panes.get(id)) else { return Vec::new() };
-                pane.frame
-                    .rows
-                    .iter()
-                    .enumerate()
-                    .flat_map(|(y, row)| columns_in_row(row, query).into_iter().map(move |(a, b)| (y as u16, a, b)))
-                    .collect()
+                columns_in_frame(&pane.frame, query)
             })
             .collect();
         let empty: &[(u16, u16, u16)] = &[];
@@ -2018,15 +2312,17 @@ impl App {
             },
             palette: match (&self.usage, &self.palette) {
                 (Some(_), _) => Some(tty_render::Palette {
-                    query: "Uso de agentes en este Mac",
+                    query: &self.usage_title,
                     items: &items,
-                    selected: usize::MAX,
+                    selected: self.usage_cursor,
+                    read_only: true,
                     progress: palette_progress,
                 }),
                 (None, palette) => palette.as_ref().map(|p| tty_render::Palette {
                     query: &p.query,
                     items: &items,
                     selected: p.selected,
+                    read_only: false,
                     progress: palette_progress,
                 }),
             },
@@ -2040,6 +2336,12 @@ impl App {
         }
         state.window.pre_present_notify();
         gpu.queue.present(texture);
+        if let Some((id, at, true)) = self.input_probe
+            && visible.contains(&id)
+        {
+            eprintln!("entrada_a_presentacion_ms={:.3}", at.elapsed().as_secs_f64() * 1_000.0);
+            self.input_probe = None;
+        }
         drop(panes);
         // Mientras haya movimiento se pide el siguiente fotograma; en reposo, ninguno.
         if animating {
@@ -2142,9 +2444,36 @@ impl ApplicationHandler<Event> for App {
             Event::Config => self.reload_config(),
             Event::OpenRequest => self.open_requested(),
             Event::Hotkey => self.summon(event_loop),
-            Event::Usage(rows) => {
+            Event::Models(result) => {
+                self.models_pending = false;
+                match result {
+                    Ok((models, message)) => {
+                        self.model_status = message.unwrap_or_else(|| if models.is_empty() {
+                            "Sin modelos · actualizar".into()
+                        } else {
+                            "Actualizar modelos".into()
+                        });
+                        self.models_available = true;
+                        self.local_models = models;
+                    }
+                    Err(error) => {
+                        self.model_status = "Error de Ollama · reintentar".into();
+                        self.models_available = false;
+                        eprintln!("Ollama: {error}");
+                    }
+                }
+                if let Some(layout) = self.current_layout() {
+                    self.side_scroll = self.side_scroll.min(layout.scroll_max);
+                }
+                self.redraw();
+            }
+            Event::Telemetry(sampler, frame) => {
+                self.telemetry = Some(sampler);
+                self.latest_usage = Some(frame);
+            }
+            Event::Usage(request, rows) => {
                 // Si ya se cerró el panel, el resultado se descarta.
-                if self.usage.is_some() {
+                if self.usage.is_some() && self.usage_request == request {
                     self.usage = Some(rows);
                     self.redraw();
                 }
@@ -2191,7 +2520,27 @@ impl ApplicationHandler<Event> for App {
             self.next_pulse = Some(Instant::now() + PULSE_FRAME);
             changed = true;
         }
-        let wake = [next.map(|at| at + CONFIRM), self.poll_at, self.next_pulse, self.save_at].into_iter().flatten().min();
+        if !self.bench && (self.config.usage_history || self.sidebar) && !self.panes.is_empty() {
+            if self.telemetry_at.is_none_or(|at| at <= Instant::now()) {
+                self.telemetry_at = Some(Instant::now() + Duration::from_secs(5));
+                self.sample_usage();
+            }
+        } else {
+            self.telemetry_at = None;
+        }
+        if self.input_bench && self.state.is_some() && self.input_probes_sent < 30 {
+            let at = *self.input_probe_at.get_or_insert_with(|| Instant::now() + Duration::from_secs(2));
+            if at <= Instant::now() {
+                if self.input_probe.is_none() {
+                    self.send(vec![b'x']);
+                    self.input_probes_sent += 1;
+                }
+                self.input_probe_at = Some(Instant::now() + Duration::from_millis(130));
+            }
+        } else {
+            self.input_probe_at = None;
+        }
+        let wake = [next.map(|at| at + CONFIRM), self.poll_at, self.next_pulse, self.save_at, self.telemetry_at, self.input_probe_at].into_iter().flatten().min();
         event_loop.set_control_flow(wake.map_or(ControlFlow::Wait, ControlFlow::WaitUntil));
         if changed {
             self.redraw();

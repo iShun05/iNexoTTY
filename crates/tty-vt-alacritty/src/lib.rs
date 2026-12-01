@@ -188,6 +188,8 @@ impl VtEngine for AlacrittyEngine {
         (first..grid.screen_lines() as i32)
             .map(|y| {
                 let mut text = String::new();
+                let line = Line(y);
+                let wrapped = grid[line][Column(grid.columns() - 1)].flags.contains(Flags::WRAPLINE);
                 for x in 0..grid.columns() {
                     let cell = &grid[Line(y)][Column(x)];
                     if cell.flags.intersects(Flags::WIDE_CHAR_SPACER | Flags::LEADING_WIDE_CHAR_SPACER) {
@@ -198,7 +200,7 @@ impl VtEngine for AlacrittyEngine {
                 }
                 text.truncate(text.trim_end().len());
                 // `alacritty_terminal` no registra las marcas OSC 133.
-                HistoryLine { text, prompt: false }
+                HistoryLine { text, prompt: false, wrapped }
             })
             .collect()
     }

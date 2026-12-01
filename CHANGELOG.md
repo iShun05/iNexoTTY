@@ -1,5 +1,15 @@
 # Historial de iNexoTTY
 
+## v0.18 — 2026-12-01
+
+**Afecta a macOS**
+
+- La barra lateral abre chats con modelos locales de Ollama y ofrece un botón por modelo para liberarlo de memoria.
+- Consumo global y por terminal, con historial local configurable de CPU, RAM residente y tokens disponibles. La memoria compartida de Ollama aparece una vez.
+- Los modelos compatibles pueden proponer consultas a URLs HTTPS públicas, creación de archivos en la carpeta de la sesión y apertura de aplicaciones permitidas. Se solicita consentimiento para cada operación.
+- La búsqueda atraviesa saltos visuales de línea y el cierre de un programa activo pide confirmación explícita.
+- Modo de diagnóstico `INEXOTTY_INPUT_BENCH=1` para medir desde el envío de una tecla de prueba hasta presentar su eco. En Apple M4, con salida concurrente, 30 muestras dieron 33,29 ms de mediana y 50,56 ms de p99.
+
 ## v0.17 — 2026-12-01
 
 **Rendimiento** (macOS)

@@ -159,6 +159,8 @@ pub struct Config {
     pub restore_session: bool,
     /// Los agentes abiertos desde iNexoTTY tocan la campana cuando necesitan atención.
     pub agent_bell: bool,
+    /// Guarda muestras de consumo en este equipo.
+    pub usage_history: bool,
     /// Atajo para mostrar u ocultar la app desde cualquier sitio; vacío, ninguno.
     pub hotkey: String,
     /// Opacidad del fondo, de 0.5 a 1 (opaco).
@@ -179,6 +181,7 @@ impl Default for Config {
             shell: Vec::new(),
             restore_session: true,
             agent_bell: true,
+            usage_history: true,
             hotkey: String::new(),
             opacity: 1.0,
             blur: false,
@@ -196,6 +199,7 @@ pub const TEMPLATE: &str = r##"# Configuración de iNexoTTY. Se aplica al guarda
 # animations = true
 # restore_session = true              # recupera pestañas y carpetas al abrir
 # agent_bell = true                   # Claude Code avisa con la campana si se abre desde aquí
+# usage_history = true                # conserva el historial local de consumo
 # hotkey = "control+Backquote"        # mostrar u ocultar desde cualquier app
 # opacity = 1.0                       # de 0.5 a 1; fondo translúcido
 # blur = false                        # desenfoque con fondo translúcido

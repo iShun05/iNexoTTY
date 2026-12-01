@@ -25,6 +25,8 @@ pub struct Command {
     pub env: Vec<(String, String)>,
     /// Variables heredadas que no deben llegar al programa.
     pub env_remove: Vec<String>,
+    /// También termina los hijos del programa dedicado al cerrar su panel.
+    pub kill_process_group: bool,
 }
 
 impl Command {
@@ -41,6 +43,8 @@ impl Command {
 pub struct Pty {
     master: Box<dyn MasterPty + Send>,
     child: Box<dyn Child + Send + Sync>,
+    #[cfg(unix)]
+    kill_process_group: bool,
 }
 
 /// Extremos de un PTY recién abierto.
@@ -97,7 +101,16 @@ pub fn spawn(command: &Command, cols: u16, rows: u16) -> io::Result<Spawned> {
         }
         read_blocking(reader, &sender);
     })?;
-    Ok(Spawned { pty: Pty { master: pair.master, child }, output, input })
+    Ok(Spawned {
+        pty: Pty {
+            master: pair.master,
+            child,
+            #[cfg(unix)]
+            kill_process_group: command.kill_process_group,
+        },
+        output,
+        input,
+    })
 }
 
 /// Lectura sencilla: entrega cada bloque según llega.
@@ -118,6 +131,11 @@ fn read_blocking(mut reader: impl Read, sender: &Sender<Vec<u8>>) {
 }
 
 impl Pty {
+    /// PID del proceso raíz lanzado en este PTY.
+    pub fn pid(&self) -> Option<u32> {
+        self.child.process_id()
+    }
+
     pub fn resize(&self, cols: u16, rows: u16) -> io::Result<()> {
         self.master.resize(size(cols, rows)).map_err(other)
     }
@@ -193,6 +211,18 @@ fn process_argv(pid: libc::pid_t) -> Option<Vec<String>> {
 impl Drop for Pty {
     fn drop(&mut self) {
         if matches!(self.child.try_wait(), Ok(None)) {
+            #[cfg(unix)]
+            if self.kill_process_group
+                && let Some(pid) = self.child.process_id().and_then(|pid| libc::pid_t::try_from(pid).ok())
+                && pid > 1
+            {
+                // Solo el grupo independiente del proceso que acabamos de comprobar.
+                unsafe {
+                    if libc::getpgid(pid) == pid {
+                        let _ = libc::killpg(pid, libc::SIGKILL);
+                    }
+                }
+            }
             let _ = self.child.kill();
             let _ = self.child.wait();
         }

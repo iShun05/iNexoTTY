@@ -2,7 +2,7 @@
 //! así lo que se ve y lo que se pulsa no pueden desajustarse.
 
 use crate::{
-    agents::{Agent, Entry, Filter, Row},
+    agents::{Agent, Entry, Filter, Row, SideAction},
     ecosystem::Dossier,
     layout::{PaneId, Rect},
 };
@@ -29,6 +29,7 @@ pub enum Kind {
     Empty,
     Launch(Agent),
     Dossier(Dossier),
+    Control(SideAction, String),
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -77,6 +78,7 @@ pub enum Hit {
     Search,
     Session(PaneId),
     Launch(Agent),
+    Control(SideAction),
     Sidebar,
     Content,
 }
@@ -132,7 +134,7 @@ impl Layout {
                         push(Kind::Search, Rect { x, y, w: inner, h: px(30.0) });
                         y += px(38.0);
                     }
-                    Row::Project(name) => {
+                    Row::Project(name) | Row::Heading(name) => {
                         push(Kind::Header(name.clone()), Rect { x, y: y + px(4.0), w: inner, h: px(20.0) });
                         y += px(28.0);
                     }
@@ -155,6 +157,10 @@ impl Layout {
                     Row::Dossier(dossier) => {
                         push(Kind::Dossier(dossier.clone()), Rect { x, y, w: inner, h: px(40.0) });
                         y += px(44.0);
+                    }
+                    Row::Control(action, label) => {
+                        push(Kind::Control(*action, label.clone()), Rect { x, y, w: inner, h: px(28.0) });
+                        y += px(30.0);
                     }
                     Row::Launch(agent) => {
                         push(Kind::Launch(*agent), Rect { x, y, w: inner, h: px(30.0) });
@@ -207,6 +213,7 @@ impl Layout {
                     Kind::Search => Some(Hit::Search),
                     Kind::Session(entry) => Some(Hit::Session(entry.pane)),
                     Kind::Launch(agent) => Some(Hit::Launch(*agent)),
+                    Kind::Control(action, _) => Some(Hit::Control(*action)),
                     _ => None,
                 })
                 .unwrap_or(Hit::Sidebar);

@@ -5,6 +5,8 @@ mod hotkey;
 mod keys;
 #[cfg(target_os = "macos")]
 mod menu;
+mod telemetry;
+mod usage_view;
 mod window;
 
 use std::{error::Error, time::Instant};
@@ -14,6 +16,12 @@ use winit::event_loop::{ControlFlow, EventLoop};
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 
 fn main() -> Result<(), Box<dyn Error>> {
+    let mut args = std::env::args_os().skip(1);
+    if args.next().is_some_and(|arg| arg == "--local-chat") {
+        let model = args.next().and_then(|arg| arg.into_string().ok()).ok_or("falta el modelo")?;
+        let counters = args.next().ok_or("falta la ruta de contadores")?;
+        return tty_assistant::run_interactive(&model, std::path::Path::new(&counters)).map_err(Into::into);
+    }
     let started = Instant::now();
     if std::env::args().any(|a| a == "--version" || a == "-V") {
         println!("iNexoTTY {VERSION}");

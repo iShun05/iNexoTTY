@@ -139,11 +139,67 @@ def throughput(work: Path, ghostty: bool) -> None:
               f"iNexoTTY alcanza el {statistics.median(ours) / statistics.median(theirs) * 100:.0f} %")
 
 
+def input_latency(work: Path) -> None:
+    """Mide envío al PTY, eco y presentación con salida en otro panel."""
+    quiet, busy = work / "entrada", work / "salida"
+    quiet.mkdir()
+    busy.mkdir()
+    script = work / "latencia.py"
+    script.write_text(
+        "import os, sys, time, tty\n"
+        "from pathlib import Path\n"
+        "if os.path.basename(os.getcwd()) == 'entrada':\n"
+        "    tty.setcbreak(sys.stdin.fileno())\n"
+        "    Path('entrada-lista').touch()\n"
+        "    print('Eco preparado', flush=True)\n"
+        "    while (key := os.read(sys.stdin.fileno(), 1)):\n"
+        "        os.write(sys.stdout.fileno(), key)\n"
+        "else:\n"
+        "    i = 0\n"
+        "    while True:\n"
+        "        print(f'salida concurrente {i}', flush=True)\n"
+        "        if i == 30: Path('salida-activa').touch()\n"
+        "        i += 1\n"
+        "        time.sleep(0.0125)\n"
+    )
+    config = f'shell = ["{sys.executable}", "{script}"]\nusage_history = false\n'
+    panes = "".join(f'[[tabs.tree.children]]\ncwd = "{p}"\n' for p in (quiet, busy))
+    (work / "session.toml").write_text(
+        f'version = 1\nactive = 0\nsidebar = false\n[[tabs]]\nfocused = 0\n[tabs.tree]\naxis = "columns"\n{panes}'
+    )
+    env = environment(work, config, {"INEXOTTY_INPUT_BENCH": "1"})
+    app = subprocess.Popen([APP], env=env, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True)
+    try:
+        # Hace visible la ventana de medida; los eventos los envía el propio banco.
+        time.sleep(0.8)
+        subprocess.run(["/usr/bin/osascript", "-e", f"""
+            tell application "System Events"
+                set here to first application process whose unix id is {app.pid}
+                set frontmost of here to true
+                tell here to perform action "AXRaise" of front window
+            end tell
+        """], check=True, timeout=5)
+        time.sleep(10)
+    finally:
+        app.terminate()
+        _, error = app.communicate(timeout=10)
+    if not (quiet / "entrada-lista").exists() or not (busy / "salida-activa").exists():
+        sys.exit(f"No arrancaron los dos paneles de prueba. Diagnóstico:\n{error.strip()}")
+    prefix = "entrada_a_presentacion_ms="
+    values = sorted(float(line.removeprefix(prefix)) for line in error.splitlines() if line.startswith(prefix))
+    if len(values) < 30:
+        sys.exit(f"Solo se presentaron {len(values)} de 30 muestras. Salida de diagnóstico:\n{error.strip()}")
+    print(f"Envío al PTY → presentación, {len(values)} muestras: mediana {statistics.median(values):.2f} ms; p99 {values[-1]:.2f} ms")
+
+
 def main() -> None:
     if not APP.exists():
         sys.exit(f"compila antes la app: no existe {APP}")
     with tempfile.TemporaryDirectory(prefix="inexotty-medida-") as folder:
         work = Path(folder)
+        if "--entrada" in sys.argv:
+            input_latency(work)
+            return
         startup(work)
         rest(work, "1 panel con 10 000 líneas", "", 10000)
         panes = "".join(f'[[tabs.tree.children]]\ncwd = "{work}"\n' for _ in range(2))

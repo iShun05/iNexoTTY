@@ -177,6 +177,15 @@ impl Filter {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SideAction {
+    GlobalUsage,
+    SessionUsage(PaneId),
+    RefreshModels,
+    LocalModel(usize),
+    UnloadModel(usize),
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Row {
     /// Filtros con el número de sesiones de cada uno.
@@ -191,6 +200,8 @@ pub enum Row {
     /// Cabecera y entradas de iRelevo.
     Relay,
     Dossier(Dossier),
+    Heading(String),
+    Control(SideAction, String),
 }
 
 /// Contenido de la barra: cabecera, sesiones por proyecto y agentes que se pueden abrir.

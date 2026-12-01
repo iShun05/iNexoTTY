@@ -79,6 +79,13 @@ fn terminar() {
 }
 
 #[test]
+fn expone_pid_del_proceso_raiz() {
+    let mut pty = sh("exec sleep 60");
+    assert!(pty.pty.pid().is_some());
+    pty.pty.kill().unwrap();
+}
+
+#[test]
 fn shell_de_acceso_por_defecto() {
     let mut pty = spawn(&Command::default(), 80, 24).unwrap();
     pty.input.write_all(b"echo marca-$((40+2))\n").unwrap();

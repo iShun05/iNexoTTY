@@ -110,6 +110,7 @@ impl GhosttyEngine {
             let cell = self.terminal.grid_ref(Point::Screen(PointCoordinate { x, y }))?;
             if x == 0 {
                 line.prompt = cell.row()?.semantic_prompt()? == RowSemanticPrompt::Prompt;
+                line.wrapped = cell.row()?.is_wrapped()?;
             }
             let raw = cell.cell()?;
             if matches!(raw.wide()?, CellWide::SpacerTail | CellWide::SpacerHead) {

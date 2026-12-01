@@ -108,6 +108,8 @@ pub struct HistoryLine {
     pub text: String,
     /// La shell marcó aquí el inicio de una orden (OSC 133).
     pub prompt: bool,
+    /// La fila continúa en la siguiente por ajuste automático, no por salto manual.
+    pub wrapped: bool,
 }
 
 /// Motor VT. No exige `Send`: cada sesión lo mantiene en su propio hilo.

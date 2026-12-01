@@ -182,7 +182,7 @@ fn interfaz_y_terminal() {
 
     // Paleta abierta sobre todo lo anterior.
     let items = [("Nueva pestaña", "⌘T"), ("Dividir a la derecha", "⌘D"), ("Mostrar u ocultar la barra de sesiones", "⌘B")];
-    let scene = Scene { layout: &layout, panes: &panes, tabs: &tabs, active_tab: 0, highlight: layout.tabs[0], hover: Hover::default(), sidebar: side(), palette: Some(Palette { query: "di", items: &items, selected: 1, progress: 1.0 }), fade: 0.0 };
+    let scene = Scene { layout: &layout, panes: &panes, tabs: &tabs, active_tab: 0, highlight: layout.tabs[0], hover: Hover::default(), sidebar: side(), palette: Some(Palette { query: "di", items: &items, selected: 1, read_only: false, progress: 1.0 }), fade: 0.0 };
     let behind = image.at(c.x + c.w - 40.0, c.y + c.h - 40.0);
     let image = gpu.draw(&scene, "paleta");
     assert!(image.at(c.x + c.w - 40.0, c.y + c.h - 40.0).1 <= behind.1, "el fondo se atenúa");

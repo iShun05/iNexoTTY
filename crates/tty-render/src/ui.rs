@@ -31,6 +31,7 @@ pub struct Palette<'a> {
     /// Nombre y atajo.
     pub items: &'a [(&'a str, &'a str)],
     pub selected: usize,
+    pub read_only: bool,
     /// Avance de la entrada, de 0 a 1.
     pub progress: f32,
 }
@@ -200,6 +201,12 @@ impl GridRenderer {
                 let label = self.ui_text(&line, 11.0, false, t.tertiary, width);
                 layer.labels.push(Label::left(label, r.x + pad, bottom, clip));
             }
+            Kind::Control(action, text) => {
+                let over = hover.amount(Hit::Control(*action));
+                self.highlight(r, 0.04, over, self.pt(7.0), layer);
+                let label = self.ui_text(text, 12.0, false, t.secondary, r.w - pad * 2.0);
+                layer.labels.push(Label::left(label, r.x + pad, r, clip));
+            }
             Kind::Launch(agent) => {
                 let over = hover.amount(Hit::Launch(*agent));
                 let radius = self.pt(8.0);
@@ -365,7 +372,9 @@ impl GridRenderer {
         let fade = |color: Rgb| mix(mix(t.chrome, t.surface, 0.5), color, a);
         let pad = self.pt(16.0);
         let input = Rect { h: head, ..r };
-        let (text, color) = if palette.query.is_empty() {
+        let (text, color) = if palette.read_only {
+            (palette.query.to_owned(), t.text)
+        } else if palette.query.is_empty() {
             ("▏Escribe una orden…".to_owned(), t.faint)
         } else {
             (format!("{}▏", palette.query), t.text)
@@ -381,7 +390,7 @@ impl GridRenderer {
         }
         for (i, (index, (name, shortcut))) in palette.items.iter().enumerate().skip(first).take(shown).enumerate() {
             let area = Rect { x: r.x + self.pt(6.0), y: r.y + head + self.pt(6.0) + row * i as f32, w: r.w - self.pt(12.0), h: row };
-            let selected = index == palette.selected;
+            let selected = !palette.read_only && index == palette.selected;
             if selected {
                 let radius = self.pt(8.0);
                 layer.shapes.push(self.tint(area, t.ink, 0.10 * a, radius));

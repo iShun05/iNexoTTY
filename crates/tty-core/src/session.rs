@@ -79,6 +79,7 @@ pub struct Session {
     shared: Arc<Mutex<Shared>>,
     requests: Sender<Request>,
     input: mpsc::Sender<Vec<u8>>,
+    pid: Option<u32>,
 }
 
 impl Session {
@@ -90,6 +91,7 @@ impl Session {
         W: Fn() + Send + 'static,
     {
         let spawned = tty_pty::spawn(&command, size.cols, size.rows)?;
+        let pid = spawned.pty.pid();
         let shared = Arc::new(Mutex::new(Shared::default()));
         let (requests, request_receiver) = unbounded();
         let (input, input_receiver) = mpsc::channel::<Vec<u8>>();
@@ -124,7 +126,12 @@ impl Session {
                 (worker.wake)();
             }
         })?;
-        Ok(Self { shared, requests, input })
+        Ok(Self { shared, requests, input, pid })
+    }
+
+    /// PID de la shell o programa raíz de esta sesión.
+    pub fn pid(&self) -> Option<u32> {
+        self.pid
     }
 
     /// Estado publicado, sin copiar la pantalla.
