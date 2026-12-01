@@ -1,5 +1,26 @@
 # Historial de iNexoTTY
 
+## v0.15 — 2026-12-01
+
+**Rendimiento** (macOS)
+
+- La salida masiva pasa de unos 205 a 323–336 MB/s. En volcados de 200 MB y 1 GB iguala o supera a Ghostty 1.4.0 en el equipo de prueba (110 %).
+- El PTY se lee por tandas: tras cada lectura se insiste 10 µs antes de dormir y se entregan bloques de hasta 64 KiB, sin retenerlos más de 2 ms.
+- Sin coste apreciable en reposo ni con salida a goteo (28,6 % frente a 29,1 % de CPU con unas 80 líneas por segundo).
+
+**Cambiado**
+
+- En Unix el descriptor del PTY es no bloqueante; la escritura espera si el programa no está leyendo.
+- `scripts/medir.py`: alterna ambas terminales, hace 5 rondas, descarta una de calentamiento y admite `INEXOTTY_MB`.
+
+**Límites conocidos**
+
+- El código de lectura también se compila en Linux, donde no se ha probado.
+
+**Archivos y pruebas**
+
+- `crates/tty-pty/src/{lib,unix}.rs`, `crates/tty-pty/tests/pty.rs`. 89 pruebas en macOS (nuevas: salida completa y en orden, goteo sin retención y escritura grande).
+
 ## v0.14 — 2026-12-01
 
 **Añadido**

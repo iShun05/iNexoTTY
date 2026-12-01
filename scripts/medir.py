@@ -17,7 +17,8 @@ from pathlib import Path
 
 APP = Path(os.environ.get("CARGO_TARGET_DIR", "target")) / "release/inexotty"
 GHOSTTY = Path("/Applications/Ghostty.app")
-MEGABYTES = 200
+MEGABYTES = int(os.environ.get("INEXOTTY_MB", "200"))
+ROUNDS = 5
 
 
 def environment(work: Path, config: str, extra=None) -> dict:
@@ -102,31 +103,40 @@ def throughput(work: Path, ghostty: bool) -> None:
             handle.write(block)
     result = work / "volcado.txt"
     script = dump_script(work, data, result)
-    ours, grid = [], (0, 0)
-    for _ in range(3):
+    ours, theirs, grid = [], [], (0, 0)
+    # La primera ronda lee el archivo recién escrito y sale mucho más lenta: se descarta.
+    subprocess.run([APP], env=environment(work, shell(script)), stdout=subprocess.DEVNULL, timeout=300)
+    (work / "session.toml").unlink(missing_ok=True)
+    for _ in range(ROUNDS):
+        # Las dos terminales se alternan para repartir por igual la carga del equipo.
         result.unlink(missing_ok=True)
         subprocess.run([APP], env=environment(work, shell(script)), stdout=subprocess.DEVNULL, timeout=300)
         rows, cols, rate = read_dump(result)
         grid = (rows, cols)
         ours.append(rate)
         (work / "session.toml").unlink(missing_ok=True)
-    print(f"volcado de {MEGABYTES} MB en {grid[1]}×{grid[0]}: iNexoTTY {statistics.median(ours):.0f} MB/s (mediana de 3)")
-    if not ghostty:
-        return
-    theirs, rows, cols = [], *grid
-    for _ in range(3):
+        if not ghostty:
+            continue
         result.unlink(missing_ok=True)
         subprocess.run(["/usr/bin/open", "-na", str(GHOSTTY), "--args", "--config-default-files=false",
                         f"--window-width={grid[1]}", f"--window-height={grid[0]}", "--quit-after-last-window-closed=true",
                         "--window-save-state=never", "-e", "/bin/sh", str(script)], check=True)
         if not wait_for(result, 180):
             print("Ghostty no devolvió resultado (puede estar pidiendo confirmación): comparación omitida")
-            return
+            ghostty = False
+            continue
         rows, cols, rate = read_dump(result)
         theirs.append(rate)
+        other = (cols, rows)
         time.sleep(2)
-    print(f"volcado en Ghostty ({cols}×{rows}): {statistics.median(theirs):.0f} MB/s; "
-          f"iNexoTTY alcanza el {statistics.median(ours) / statistics.median(theirs) * 100:.0f} %")
+
+    def summary(rates):
+        return f"{statistics.median(rates):.0f} MB/s (mediana de {len(rates)}; {min(rates):.0f}–{max(rates):.0f})"
+
+    print(f"volcado de {MEGABYTES} MB en {grid[1]}×{grid[0]}: iNexoTTY {summary(ours)}")
+    if theirs:
+        print(f"volcado en Ghostty ({other[0]}×{other[1]}): {summary(theirs)}; "
+              f"iNexoTTY alcanza el {statistics.median(ours) / statistics.median(theirs) * 100:.0f} %")
 
 
 def main() -> None:

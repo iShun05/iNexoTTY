@@ -93,3 +93,29 @@ fn quita_variables_heredadas() {
     let pty = spawn(&command, 80, 24).unwrap();
     assert!(read_until(&pty, "[sin]").contains("[sin]"));
 }
+
+#[test]
+fn salida_abundante_completa_y_en_orden() {
+    let pty = sh("i=0; while [ $i -lt 20000 ]; do echo linea-$i; i=$((i+1)); done; echo fin-total");
+    let text = read_until(&pty, "fin-total");
+    let lines: Vec<&str> = text.lines().filter(|l| l.starts_with("linea-")).collect();
+    assert_eq!(lines.len(), 20000);
+    assert!(lines.iter().enumerate().all(|(i, l)| *l == format!("linea-{i}")));
+}
+
+#[test]
+fn un_goteo_no_se_retiene() {
+    let pty = sh("printf primero; sleep 3; printf segundo");
+    let start = Instant::now();
+    assert!(read_until(&pty, "primero").contains("primero"));
+    assert!(start.elapsed() < Duration::from_secs(2), "la salida quedó retenida");
+}
+
+#[test]
+fn escritura_grande_con_el_programa_ocupado() {
+    // El programa tarda en leer: la escritura debe esperar sin perder datos ni fallar.
+    let mut pty = sh("stty raw -echo; echo listo; sleep 1; head -c 300000 | wc -c");
+    assert!(read_until(&pty, "listo").contains("listo"));
+    pty.input.write_all(&vec![b'a'; 300_000]).unwrap();
+    assert!(read_until(&pty, "300000").contains("300000"));
+}

@@ -6,8 +6,11 @@ use std::{
     thread,
 };
 
-use crossbeam_channel::{Receiver, bounded};
+use crossbeam_channel::{Receiver, Sender, bounded};
 use portable_pty::{Child, CommandBuilder, MasterPty, PtySize, native_pty_system};
+
+#[cfg(unix)]
+mod unix;
 
 /// Bloques pendientes como máximo: si el consumidor se retrasa, el programa se frena.
 const QUEUE_CHUNKS: usize = 8;
@@ -80,25 +83,38 @@ pub fn spawn(command: &Command, cols: u16, rows: u16) -> io::Result<Spawned> {
     let child = pair.slave.spawn_command(builder).map_err(other)?;
     // Sin cerrar el extremo esclavo no llega el fin de archivo al terminar el programa.
     drop(pair.slave);
-    let mut reader = pair.master.try_clone_reader().map_err(other)?;
+    let reader = pair.master.try_clone_reader().map_err(other)?;
     let input = pair.master.take_writer().map_err(other)?;
+    // En Unix el descriptor pasa a no bloqueante para leer por tandas; lectura y
+    // escritura comparten ese modo, así que se preparan juntas.
+    #[cfg(unix)]
+    let (input, waiter) = unix::prepare(pair.master.as_raw_fd(), input)?;
     let (sender, output) = bounded(QUEUE_CHUNKS);
     thread::Builder::new().name("pty-read".into()).spawn(move || {
-        let mut buffer = vec![0; CHUNK_BYTES];
-        loop {
-            match reader.read(&mut buffer) {
-                Ok(0) => break,
-                Ok(n) => {
-                    if sender.send(buffer[..n].to_vec()).is_err() {
-                        break;
-                    }
-                }
-                Err(e) if e.kind() == io::ErrorKind::Interrupted => {}
-                Err(_) => break,
-            }
+        #[cfg(unix)]
+        if let Some(waiter) = waiter {
+            return unix::read_batches(reader, &waiter, &sender);
         }
+        read_blocking(reader, &sender);
     })?;
     Ok(Spawned { pty: Pty { master: pair.master, child }, output, input })
+}
+
+/// Lectura sencilla: entrega cada bloque según llega.
+fn read_blocking(mut reader: impl Read, sender: &Sender<Vec<u8>>) {
+    let mut buffer = vec![0; CHUNK_BYTES];
+    loop {
+        match reader.read(&mut buffer) {
+            Ok(0) => break,
+            Ok(n) => {
+                if sender.send(buffer[..n].to_vec()).is_err() {
+                    break;
+                }
+            }
+            Err(e) if e.kind() == io::ErrorKind::Interrupted => {}
+            Err(_) => break,
+        }
+    }
 }
 
 impl Pty {
