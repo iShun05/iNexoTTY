@@ -226,9 +226,7 @@ pub struct App {
 }
 
 impl App {
-    pub fn new(started: Instant, proxy: EventLoopProxy<Event>) -> Self {
-        // Cargar las fuentes tarda: se hace mientras se crea la ventana.
-        let fonts = std::thread::spawn(Fonts::new);
+    pub fn new(started: Instant, proxy: EventLoopProxy<Event>, fonts: JoinHandle<Fonts>) -> Self {
         let config_path = tty_config::default_path();
         let (config, config_error) = match config_path.as_deref().map(tty_config::load) {
             Some(Ok(config)) => (config, None),
@@ -2079,6 +2077,18 @@ impl App {
         }
         ready
     }
+}
+
+/// Carga y prepara las fuentes en paralelo al arranque de la ventana: es lo que
+/// más tarda de lo que depende de la app.
+pub fn load_fonts() -> JoinHandle<Fonts> {
+    std::thread::spawn(|| {
+        let mut fonts = Fonts::new();
+        // La configuración se relee luego; aquí solo interesa la familia.
+        let config = tty_config::default_path().and_then(|p| tty_config::load(&p).ok()).unwrap_or_default();
+        tty_render::warm_fonts(&mut fonts, &config.font.family);
+        fonts
+    })
 }
 
 /// Preferencia de accesibilidad «Reducir movimiento».

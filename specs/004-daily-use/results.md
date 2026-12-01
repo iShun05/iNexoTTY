@@ -45,5 +45,18 @@ Arranque 167–177 ms y reposo 0,03 % / 0,37 % en las tandas de esta versión.
 
 Tiempo de CPU del proceso (`ps`) durante 20 s tras 5 s de arranque. Lo que queda es dibujar y presentar cada fotograma; bajar más exigiría limitar los fotogramas por segundo, que se nota a la vista.
 
+## v0.17 — arranque (2026-12-01)
+
+**Desglose de la v0.16** (marcas temporales, 12 arranques, carga ≈ 13–25): bucle de eventos 55 ms; arranque de la aplicación 19; ventana 30–32; adaptador y dispositivo 3; render 15 (de ellos 14 en la primera composición de fuentes); sesión 4–7; primer fotograma disponible 32–43; dibujo 13–14.
+
+**Corrección.** La carga de fuentes arranca antes del bucle de eventos y compone ya las que se verán.
+
+| Ronda de 30 arranques alternados | v0.16 | v0.17 |
+|---|---|---|
+| 1 | 189,9 ms (186,6–194,4) | 151,6 ms (149,7–161,6) |
+| 2 | 186,1 ms (179,8–192,0) | 150,9 ms (147,7–156,9) |
+
+Mediana y cuartiles de `prompt_ms` con `INEXOTTY_BENCH=1`, carpeta personal vacía, carga media del equipo 8–22. RNF01: cumple los 250 ms; la meta de 150 queda a ~1 ms. No se ha medido el arranque en frío tras reiniciar.
+
 ## Pendiente
 Pruebas a mano: enlaces, arrastrar archivos, separadores y pestañas, campana de un agente real, apertura desde iNexo, atajo global, translucidez, copiar y pegar, IME.

@@ -1,5 +1,20 @@
 # Historial de iNexoTTY
 
+## v0.17 — 2026-12-01
+
+**Rendimiento** (macOS)
+
+- El arranque hasta el prompt baja de 186–190 ms a 151 ms (medianas de 30 arranques alternados con la v0.16, con el equipo cargado).
+- Las fuentes se empiezan a cargar antes de preparar la aplicación y se dejan listas en ese hilo las que se ven al abrir.
+
+**Límites conocidos**
+
+- La meta de 150 ms queda a 1 ms en estas condiciones; lo que más pesa ya depende de macOS (arrancar la aplicación, crear la ventana y entregar el primer fotograma).
+
+**Archivos y pruebas**
+
+- `crates/tty-app/src/{main,window}.rs`, `crates/tty-render/src/lib.rs`. 90 pruebas en macOS.
+
 ## v0.16 — 2026-12-01
 
 **Rendimiento** (macOS)

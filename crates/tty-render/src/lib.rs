@@ -39,6 +39,18 @@ const LINE_FACTOR: f32 = 1.28;
 /// Tramos compuestos que se guardan antes de retirar los que no están a la vista.
 const SHAPED_CACHE: usize = 2048;
 
+/// Compone una vez con las fuentes que se verán al abrir, para que leerlas del
+/// disco no retrase el primer fotograma. Pensado para un hilo de arranque.
+pub fn warm_fonts(fonts: &mut FontSystem, family: &str) {
+    let metrics = Metrics::new(26.0, 33.0);
+    for (name, weight) in [(family, Weight::NORMAL), (family, Weight::BOLD), (UI_FONT, Weight::NORMAL), (UI_FONT, Weight::SEMIBOLD)] {
+        let mut buffer = Buffer::new(fonts, metrics);
+        let attrs = Attrs::new().family(Family::Name(name)).weight(weight);
+        buffer.set_text("M iNexoTTY 0123 áñ $", &attrs, Shaping::Advanced, None);
+        buffer.shape_until_scroll(fonts, false);
+    }
+}
+
 /// Un panel visible y lo que se dibuja encima de su pantalla.
 pub struct Pane<'a> {
     pub id: PaneId,
