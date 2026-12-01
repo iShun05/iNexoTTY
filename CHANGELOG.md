@@ -1,5 +1,25 @@
 # Historial de iNexoTTY
 
+## v0.14 — 2026-12-01
+
+**Añadido**
+
+- `scripts/medir.py`: mide arranque, CPU y memoria en reposo y volcado de texto, con comparación opcional con Ghostty.
+
+**Resultados** (Apple M4, macOS)
+
+- Arranque hasta el prompt: 193 ms. Reposo: 0,10 % de CPU con un panel y 0,53 % con la barra y dos paneles. Memoria: 75–83 MB.
+- Volcado de 200 MB: 204 MB/s frente a 333 MB/s de Ghostty 1.4.0 (61 %).
+
+**Límites conocidos**
+
+- No se alcanza la meta de arranque (150 ms) ni el 70 % del caudal de Ghostty.
+- Las pruebas a mano con ratón, avisos de agentes, atajo global, translucidez e IME siguen pendientes.
+
+**Archivos y pruebas**
+
+- `scripts/medir.py`, `specs/004-daily-use/results.md`. La app no cambia de comportamiento.
+
 ## v0.13 — 2026-11-30
 
 **Añadido** (macOS)

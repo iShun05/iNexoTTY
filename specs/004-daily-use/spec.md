@@ -9,7 +9,7 @@ Aprobado el 2026-11-30 («haz todo menos Windows y Linux hasta que la terminal e
 | v0.11 | **Agentes y uso.** Campana de Claude Code en las sesiones abiertas desde la app (opción documentada `--settings`); Codex ya la usa por defecto. Panel de uso leído solo de registros locales (fechas, modelos y contadores) | nunca se lee ni muestra el contenido de las conversaciones |
 | v0.12 | **Ecosistema.** Estado de los dossiers de iRelevo en la barra lateral y apertura de proyectos desde iNexo | solo lectura de iRelevo; ninguna aprobación desde la terminal |
 | v0.13 | **Acabado.** Atajo global que muestra u oculta la ventana y fondo translúcido opcional (ventana desplegable aparte: pendiente) | ambos desactivados por defecto |
-| v0.14 | **Calidad.** Consumo en reposo medido, pruebas manuales y comparación con Ghostty | cifras con método reproducible |
+| v0.14 | **Calidad.** Consumo en reposo medido, pruebas manuales y comparación con Ghostty | cifras con método reproducible (hechas, ver `results.md`); pruebas manuales pendientes |
 
 Fuera: Windows y Linux; `inexottyd` y permisos (fase 4 de la 001).
 
