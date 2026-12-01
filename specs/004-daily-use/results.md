@@ -33,5 +33,17 @@ RNF05 **cumple** en este equipo. Dos tandas anteriores, sin ronda de calentamien
 
 Arranque 167–177 ms y reposo 0,03 % / 0,37 % en las tandas de esta versión.
 
+## v0.16 — salida a goteo (2026-12-01)
+
+**Causa.** El muestreo (`sample`) mostraba la composición de texto (`cosmic-text`, `harfrust`) como principal trabajo propio: al desplazarse la salida cambian todas las filas y se componían de nuevo. **Corrección.** Caché de tramos compuestos por contenido y estilo (máximo 2048 antes de retirar los que no están a la vista).
+
+| Salida | CPU v0.15 | CPU v0.16 |
+|---|---|---|
+| `sleep(0.05)` entre líneas | 10,2 % | 6,0 % |
+| `sleep(0.01)` | 28,5 % y 28,8 % | 17,2 % y 17,2 % |
+| `sleep(0.002)` | 30,7 % | 19,6 % |
+
+Tiempo de CPU del proceso (`ps`) durante 20 s tras 5 s de arranque. Lo que queda es dibujar y presentar cada fotograma; bajar más exigiría limitar los fotogramas por segundo, que se nota a la vista.
+
 ## Pendiente
 Pruebas a mano: enlaces, arrastrar archivos, separadores y pestañas, campana de un agente real, apertura desde iNexo, atajo global, translucidez, copiar y pegar, IME.

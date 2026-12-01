@@ -3,7 +3,7 @@
 <p align="center">Terminal nativa, rápida y modular, escrita en Rust, con libghostty-vt y dibujo por GPU.</p>
 <p align="center">[iNexo](https://github.com/iShun05/Nexo) · **iNexoTTY** · [iRelevo](https://github.com/iShun05/iRelevo)</p>
 <p align="center"><img src="docs/captura.png" width="900" alt="iNexoTTY con datos de ejemplo"></p>
-**Versión actual:** v0.15 · **Plataforma publicada:** macOS 13 o posterior, Apple Silicon (probada en macOS 27.2.1). Linux y Windows llegan en la fase 2.
+**Versión actual:** v0.16 · **Plataforma publicada:** macOS 13 o posterior, Apple Silicon (probada en macOS 27.2.1). Linux y Windows llegan en la fase 2.
 
 ## Descargar e instalar
 1. Descarga [iNexoTTY.zip](https://github.com/iShun05/iNexoTTY/releases/latest/download/iNexoTTY.zip).
@@ -106,6 +106,7 @@ Medido el 2026-12-01 en un Mac con Apple M4 ([método y límites](specs/004-dail
 | Arranque hasta el prompt | 167–177 ms |
 | CPU en reposo (1 panel / barra y 2 paneles) | 0,03 % / 0,37 % |
 | Memoria residente | 75–87 MB |
+| CPU con salida continua (unas 80 líneas/s) | 17 % de un núcleo |
 | Volcado de 1 GB | 336 MB/s (Ghostty 1.4.0: 306 MB/s) |
 
 ## Compilar e instalar
@@ -122,7 +123,8 @@ Con `INEXOTTY_SIGN_IDENTITY` se firma con tu certificado; sin ella, de forma loc
 ## Versiones y código fuente
 | Versión | Fecha | Cambios | Código |
 |---|---|---|---|
-| [`v0.15`](https://github.com/iShun05/iNexoTTY/releases/tag/v0.15) **(actual)** | 2026-12-01 | Salida masiva mucho más rápida | [Ver código](https://github.com/iShun05/iNexoTTY/tree/v0.15) · [ZIP](https://github.com/iShun05/iNexoTTY/archive/refs/tags/v0.15.zip) |
+| [`v0.16`](https://github.com/iShun05/iNexoTTY/releases/tag/v0.16) **(actual)** | 2026-12-01 | Menos CPU con salida continua | [Ver código](https://github.com/iShun05/iNexoTTY/tree/v0.16) · [ZIP](https://github.com/iShun05/iNexoTTY/archive/refs/tags/v0.16.zip) |
+| [`v0.15`](https://github.com/iShun05/iNexoTTY/releases/tag/v0.15) | 2026-12-01 | Salida masiva mucho más rápida | [Ver código](https://github.com/iShun05/iNexoTTY/tree/v0.15) · [ZIP](https://github.com/iShun05/iNexoTTY/archive/refs/tags/v0.15.zip) |
 | [`v0.14`](https://github.com/iShun05/iNexoTTY/releases/tag/v0.14) | 2026-12-01 | Mediciones reproducibles | [Ver código](https://github.com/iShun05/iNexoTTY/tree/v0.14) · [ZIP](https://github.com/iShun05/iNexoTTY/archive/refs/tags/v0.14.zip) |
 | [`v0.13`](https://github.com/iShun05/iNexoTTY/releases/tag/v0.13) | 2026-11-30 | Atajo global y fondo translúcido | [Ver código](https://github.com/iShun05/iNexoTTY/tree/v0.13) · [ZIP](https://github.com/iShun05/iNexoTTY/archive/refs/tags/v0.13.zip) |
 | [`v0.12`](https://github.com/iShun05/iNexoTTY/releases/tag/v0.12) | 2026-11-30 | Conexión con iNexo e iRelevo | [Ver código](https://github.com/iShun05/iNexoTTY/tree/v0.12) · [ZIP](https://github.com/iShun05/iNexoTTY/archive/refs/tags/v0.12.zip) |

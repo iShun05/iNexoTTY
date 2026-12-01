@@ -1,5 +1,18 @@
 # Historial de iNexoTTY
 
+## v0.16 — 2026-12-01
+
+**Rendimiento** (macOS)
+
+- Con salida continua la CPU baja alrededor de un 40 %: de 28,5 % a 17,2 % con unas 80 líneas por segundo, de 10,2 % a 6,0 % con unas 20 y de 30,7 % a 19,6 % con salida más rápida (porcentaje de un núcleo).
+- El texto ya compuesto se reutiliza aunque se desplace; antes se componían de nuevo todas las filas en cada línea.
+- Los espacios finales de cada fila ya no se componen.
+- El caudal de volcado no cambia (312 frente a 308 MB/s en rondas alternadas).
+
+**Archivos y pruebas**
+
+- `crates/tty-render/src/lib.rs`, `crates/tty-render/tests/image.rs`. 90 pruebas en macOS; la nueva comprueba que una pantalla desplazada se ve idéntica, píxel a píxel, a una compuesta desde cero.
+
 ## v0.15 — 2026-12-01
 
 **Rendimiento** (macOS)

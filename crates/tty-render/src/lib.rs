@@ -1,6 +1,7 @@
 //! Render de la rejilla. Cada fila se divide en tramos anclados a su columna (los
 //! caracteres anchos van solos) para que una fuente de respaldo no desplace el resto.
-//! Solo se vuelven a componer las filas que cambian. La interfaz está en `ui`.
+//! Solo se vuelven a componer las filas que cambian, y un texto ya compuesto se
+//! reutiliza aunque se desplace. La interfaz está en `ui`.
 
 mod glyphs;
 mod shapes;
@@ -35,6 +36,8 @@ const UI_FONT: &str = ".SF NS";
 /// Textos de interfaz compuestos que se conservan.
 const UI_CACHE: usize = 600;
 const LINE_FACTOR: f32 = 1.28;
+/// Tramos compuestos que se guardan antes de retirar los que no están a la vista.
+const SHAPED_CACHE: usize = 2048;
 
 /// Un panel visible y lo que se dibuja encima de su pantalla.
 pub struct Pane<'a> {
@@ -121,7 +124,7 @@ fn intersect(a: Rect, b: Rect) -> Rect {
 }
 
 /// Texto con un mismo color, peso e inclinación.
-#[derive(PartialEq, Clone, Copy)]
+#[derive(PartialEq, Eq, Hash, Clone, Copy)]
 struct Look {
     color: Rgb,
     bold: bool,
@@ -186,8 +189,11 @@ pub fn cell_colors(theme: &Theme, cell: &Cell) -> (Rgb, Option<Rgb>) {
 /// Tramo pendiente de componer: columna, ancho natural y trozos.
 type Segment = (usize, bool, Vec<(String, Look)>);
 
+/// Lo que determina cómo queda compuesto un tramo (la columna no influye).
+type ShapeKey = (bool, Vec<(String, Look)>);
+
 /// Filas compuestas de un panel.
-type Rows = Vec<Vec<(usize, Buffer)>>;
+type Rows = Vec<Vec<(usize, Rc<Buffer>)>>;
 
 pub struct GridRenderer {
     fonts: FontSystem,
@@ -203,6 +209,8 @@ pub struct GridRenderer {
     scale: f32,
     /// Por panel y fila, los tramos con su columna inicial.
     panes: HashMap<PaneId, Rows>,
+    /// Tramos ya compuestos: al desplazarse la salida casi todos se repiten.
+    shaped: HashMap<ShapeKey, Rc<Buffer>>,
     cell: (f32, f32),
     stale: bool,
     animations: bool,
@@ -242,6 +250,7 @@ impl GridRenderer {
             theme,
             scale,
             panes: HashMap::new(),
+            shaped: HashMap::new(),
             cell: (1.0, 1.0),
             stale: true,
             symbols: HashMap::new(),
@@ -368,7 +377,7 @@ impl GridRenderer {
         buffer
     }
 
-    fn shape(&mut self, row: &Row) -> Vec<(usize, Buffer)> {
+    fn shape(&mut self, row: &Row) -> Vec<(usize, Rc<Buffer>)> {
         let mut segments: Vec<Segment> = Vec::new();
         let mut open = false;
         for (col, cell) in row.cells.iter().enumerate().filter(|(_, c)| c.width != 0) {
@@ -391,9 +400,34 @@ impl GridRenderer {
                 _ => spans.push((text.to_owned(), look)),
             }
         }
+        // Los espacios finales no se ven: sin ellos se compone menos y se repite más.
+        for (_, _, spans) in &mut segments {
+            while let Some((text, _)) = spans.last_mut() {
+                text.truncate(text.trim_end_matches(' ').len());
+                if !text.is_empty() {
+                    break;
+                }
+                spans.pop();
+            }
+        }
         // Los tramos en blanco no se componen.
         segments.retain(|(_, _, spans)| spans.iter().any(|(s, _)| !s.trim().is_empty()));
-        segments.into_iter().map(|(col, natural, spans)| (col, self.compose(&spans, natural))).collect()
+        segments.into_iter().map(|(col, natural, spans)| (col, self.reuse((natural, spans)))).collect()
+    }
+
+    /// El tramo ya compuesto o, la primera vez, recién compuesto.
+    fn reuse(&mut self, key: ShapeKey) -> Rc<Buffer> {
+        if let Some(found) = self.shaped.get(&key) {
+            return Rc::clone(found);
+        }
+        let buffer = Rc::new(self.compose(&key.1, key.0));
+        self.shaped.insert(key, Rc::clone(&buffer));
+        buffer
+    }
+
+    /// Textos de la terminal compuestos que se conservan.
+    pub fn shaped_len(&self) -> usize {
+        self.shaped.len()
     }
 
     fn channel(&self, value: u8) -> f32 {
@@ -593,6 +627,7 @@ impl GridRenderer {
     ) -> Result<bool, Box<dyn std::error::Error>> {
         if std::mem::take(&mut self.stale) {
             self.panes.clear();
+            self.shaped.clear();
         }
         // Solo se guardan los paneles visibles; al volver a uno se compone de nuevo.
         self.panes.retain(|id, _| scene.panes.iter().any(|p| p.id == *id));
@@ -607,6 +642,10 @@ impl GridRenderer {
                 }
             }
             self.panes.insert(pane.id, rows);
+        }
+        // Al llenarse se quedan solo los que usa alguna fila visible.
+        if self.shaped.len() > SHAPED_CACHE {
+            self.shaped.retain(|_, buffer| Rc::strong_count(buffer) > 1);
         }
 
         let (cw, ch) = self.cell;

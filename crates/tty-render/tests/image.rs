@@ -221,6 +221,31 @@ fn enlace_desplazamiento_y_atencion() {
 }
 
 #[test]
+fn el_texto_desplazado_se_reutiliza_y_se_ve_igual() {
+    let (Some(mut gpu), Some(mut fresh)) = (Gpu::new(), Gpu::new()) else { return };
+    let lines = |from: usize| (from..from + 19).map(|i| format!("\x1b[3{}mlinea {i}\x1b[0m   áé 漢 → fin\r\n", i % 7 + 1)).collect::<String>();
+    let (before, after) = (frame(&lines(0)), frame(&lines(1)));
+    let layout = Layout::compute(&Input { width: W as f32, height: H as f32, scale: SCALE, sidebar: 0.0, tabs: 1, fullscreen: false, rows: &[], scroll: 0.0 });
+    let tabs = [TabLabel { title: "zsh".into(), agent: None, attention: false }];
+    let draw = |gpu: &mut Gpu, text: &Frame, name: &str| {
+        let pane = Pane { id: 1, area: layout.content, frame: text, selected: None, marks: &[], focused: true, preedit: "", banner: None, link: &[], scroll: None };
+        let side = SideView { filter: Filter::All, query: "", searching: false, pulse: 0.0 };
+        let scene = Scene { layout: &layout, panes: std::slice::from_ref(&pane), tabs: &tabs, active_tab: 0, highlight: layout.tabs[0], hover: Hover::default(), sidebar: side, palette: None, fade: 0.0 };
+        gpu.draw(&scene, name)
+    };
+    draw(&mut gpu, &before, "antes");
+    let kept = gpu.renderer.shaped_len();
+    let mut scrolled = after.clone();
+    scrolled.rows.iter_mut().for_each(|r| r.dirty = true);
+    let moved = draw(&mut gpu, &scrolled, "desplazada");
+    // Solo se compone lo de la línea nueva; el resto ya estaba.
+    let added = gpu.renderer.shaped_len() - kept;
+    assert!(added <= 2, "{added} tramos nuevos de {kept}");
+    let clean = draw(&mut fresh, &after, "limpia");
+    assert!(moved.0 == clean.0, "la imagen difiere de una composición desde cero");
+}
+
+#[test]
 fn fondo_translucido() {
     let Some(mut gpu) = Gpu::new() else { return };
     let text = frame("\x1b[48;2;200;0;0m    \x1b[0m");
