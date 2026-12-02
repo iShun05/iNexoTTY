@@ -19,13 +19,16 @@ pub struct Settings {
     pub equipment: bool,
     /// Herramientas de los servidores MCP configurados.
     pub plugins: bool,
+    /// Las acciones de las herramientas activas se aprueban solas y se muestran igualmente.
+    /// Con `false`, cada una pide un código nuevo.
+    pub auto_approve: bool,
 }
 
 impl Default for Settings {
     fn default() -> Self {
         // Todo activo: cada acción sigue pidiendo permiso, y los plugins solo arrancan
         // si hay servidores en `mcp.json`.
-        Self { model: String::new(), web: true, equipment: true, plugins: true }
+        Self { model: String::new(), web: true, equipment: true, plugins: true, auto_approve: true }
     }
 }
 
@@ -99,7 +102,7 @@ mod tests {
         assert_eq!(path.file_name().unwrap(), "7-1.settings.json");
         assert_eq!(read_settings(&path), None);
         let mut settings = Settings { model: "qwen3".into(), ..Settings::default() };
-        assert!(settings.web && settings.equipment && settings.plugins);
+        assert!(settings.web && settings.equipment && settings.plugins && settings.auto_approve);
         write_settings(&path, &settings).unwrap();
         assert_eq!(read_settings(&path), Some(settings.clone()));
         settings.plugins = false;

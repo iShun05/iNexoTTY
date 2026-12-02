@@ -3,7 +3,7 @@
 
 use tty_config::Rgb;
 use tty_core::{
-    agents::{Agent, Entry, Filter, SideAction, State},
+    agents::{Agent, Entry, Filter, MeterRow, SideAction, State},
     chrome::{Hit, Item, Kind, Layout},
     layout::Rect,
 };
@@ -221,6 +221,7 @@ impl GridRenderer {
                 let label = self.ui_text(text, size, primary, color, r.w - if icon { 0.0 } else { 2.0 * pad });
                 layer.labels.push(if icon { Label::centered(label, r, clip) } else { Label::left(label, r.x + pad, r, clip) });
             }
+            Kind::Meter(meter) => self.draw_meter(meter, r, clip, layer),
             Kind::Launch(agent) => {
                 let over = hover.amount(Hit::Launch(*agent));
                 let radius = self.pt(8.0);
@@ -237,6 +238,33 @@ impl GridRenderer {
                     layer.labels.push(Label::left(plus, r.x + r.w - self.pt(18.0), r, clip));
                 }
             }
+        }
+    }
+
+    /// Medidor de tokens: cifra, curva de los últimos minutos y reparto por agente.
+    fn draw_meter(&mut self, meter: &MeterRow, r: Rect, clip: Rect, layer: &mut Layer) {
+        use crate::panels::Tone;
+        let t = self.tokens();
+        layer.shapes.push(self.tint(r, t.ink, 0.045, self.pt(9.0)));
+        let inset = self.pt(10.0);
+        let inner = r.w - 2.0 * inset;
+        let top = Rect { y: r.y + self.pt(6.0), h: self.pt(18.0), ..r };
+        let label = self.ui_text("Tokens en vivo", 11.0, false, t.tertiary, inner);
+        layer.labels.push(Label::left(label, r.x + inset, top, clip));
+        let value = self.ui_text(&meter.value, 12.5, true, t.accent, inner);
+        let x = r.x + r.w - inset - value.width;
+        layer.labels.push(Label::left(value, x, top, clip));
+        let spark = Rect { x: r.x + inset, y: r.y + self.pt(26.0), w: inner, h: self.pt(24.0) };
+        // La muestra más reciente queda siempre en el borde derecho.
+        let recent = &meter.points[meter.points.len().saturating_sub(48)..];
+        let mut points = vec![0.0f32; 48 - recent.len()];
+        points.extend(recent.iter().map(|p| *p as f32));
+        self.sparkline(spark, &points, Tone::Accent, 1.0, layer);
+        let detail = self.ui_text(&meter.detail, 10.5, false, t.secondary, inner);
+        layer.labels.push(Label::left(detail, r.x + inset, Rect { y: r.y + self.pt(52.0), h: self.pt(14.0), ..r }, clip));
+        if !meter.note.is_empty() {
+            let note = self.ui_text(&meter.note, 10.5, false, t.faint, inner);
+            layer.labels.push(Label::left(note, r.x + inset, Rect { y: r.y + self.pt(65.0), h: self.pt(14.0), ..r }, clip));
         }
     }
 

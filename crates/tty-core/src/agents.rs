@@ -214,6 +214,21 @@ pub enum Row {
     Dossier(Dossier),
     Heading(String),
     Control(SideAction, String),
+    /// Medidor de tokens en vivo.
+    Meter(MeterRow),
+}
+
+/// Medidor de tokens en vivo, siempre a la vista en la barra.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct MeterRow {
+    /// Cifra principal: `1,2 k tok/min`.
+    pub value: String,
+    /// Reparto por agente.
+    pub detail: String,
+    /// Nota opcional (memoria de Ollama); vacía si no hay.
+    pub note: String,
+    /// Tokens por minuto en cada muestra, de la más antigua a la más reciente.
+    pub points: Vec<u32>,
 }
 
 /// Contenido de la barra: cabecera, sesiones por proyecto y agentes que se pueden abrir.

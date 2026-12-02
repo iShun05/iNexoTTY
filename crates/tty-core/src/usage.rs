@@ -312,6 +312,85 @@ pub fn collect(home: &Path, now: SystemTime) -> Report {
     Report { claude: claude(&home.join(".claude/projects"), seconds, since), codex, codex_limits }
 }
 
+/// Tokens (entrada y salida, sin caché) de los últimos segundos, por agente.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Live {
+    pub claude: u64,
+    pub codex: u64,
+}
+
+/// Cuánto del final de cada registro se lee para el medidor en vivo.
+const TAIL: u64 = 768 * 1024;
+/// Los registros sin cambios en este tiempo no se miran.
+const LIVE_FILES: Duration = Duration::from_secs(15 * 60);
+
+/// Líneas con la marca del final de un archivo, sin leerlo entero.
+fn tail_lines(path: &Path, mark: &str, mut each: impl FnMut(&str)) {
+    use std::io::{Read, Seek, SeekFrom};
+    let Ok(mut file) = File::open(path) else { return };
+    let Ok(length) = file.metadata().map(|m| m.len()) else { return };
+    let start = length.saturating_sub(TAIL);
+    if file.seek(SeekFrom::Start(start)).is_err() {
+        return;
+    }
+    let mut bytes = Vec::new();
+    if file.take(TAIL).read_to_end(&mut bytes).is_err() {
+        return;
+    }
+    let text = String::from_utf8_lossy(&bytes);
+    // Si se empezó a mitad de archivo, la primera línea puede estar cortada.
+    let mut parts = text.lines();
+    if start > 0 {
+        parts.next();
+    }
+    for line in parts.filter(|l| l.len() <= MAX_LINE && l.contains(mark)) {
+        each(line);
+    }
+}
+
+/// Tokens de los últimos `window` segundos en los registros de Claude Code y Codex. Es lo que
+/// cada agente ha anotado: llega al terminar cada respuesta, no palabra a palabra.
+pub fn live(home: &Path, now: SystemTime, window: u64) -> Live {
+    let seconds = now.duration_since(UNIX_EPOCH).unwrap_or_default().as_secs();
+    let since = now.checked_sub(LIVE_FILES).unwrap_or(UNIX_EPOCH);
+    let mut files = Vec::new();
+    recent(&home.join(".claude/projects"), 3, since, &mut files);
+    let mut replies: HashMap<(String, String), (u64, u64)> = HashMap::new();
+    for file in files {
+        tail_lines(&file, "\"usage\"", |text| {
+            let Ok(line) = serde_json::from_str::<ClaudeLine>(text) else { return };
+            let Some(at) = epoch(&line.timestamp) else { return };
+            let u = line.message.usage;
+            let slot = replies.entry((line.message.id, line.request)).or_insert((at, 0));
+            slot.1 = slot.1.max(u.input_tokens + u.output_tokens);
+        });
+    }
+    let claude = replies.into_values().filter(|(at, _)| seconds.saturating_sub(*at) < window).map(|(_, n)| n).sum();
+
+    let mut files = Vec::new();
+    recent(&home.join(".codex/sessions"), 4, since, &mut files);
+    let mut codex = 0u64;
+    for file in files {
+        let mut before: Option<CodexUsage> = None;
+        tail_lines(&file, "\"token_count\"", |text| {
+            let Ok(line) = serde_json::from_str::<CodexLine>(text) else { return };
+            if line.payload.kind.as_deref() != Some("token_count") {
+                return;
+            }
+            let (Some(at), Some(total)) = (epoch(&line.timestamp), line.payload.info.map(|i| i.total_token_usage)) else { return };
+            // Los totales son acumulados: la primera lectura solo fija el punto de partida.
+            if let Some(prev) = before.filter(|p| total.input_tokens >= p.input_tokens && total.output_tokens >= p.output_tokens) {
+                let input = (total.input_tokens - prev.input_tokens).saturating_sub(total.cached_input_tokens.saturating_sub(prev.cached_input_tokens));
+                if seconds.saturating_sub(at) < window {
+                    codex += input + (total.output_tokens - prev.output_tokens);
+                }
+            }
+            before = Some(total);
+        });
+    }
+    Live { claude, codex }
+}
+
 /// Cifra abreviada con coma decimal: `950`, `12,3 k`, `4,1 M`.
 pub fn short(n: u64) -> String {
     let (value, unit) = match n {
@@ -361,6 +440,33 @@ mod tests {
     use super::*;
 
     const NOW: u64 = 1_796_040_000; // 2026-11-30T12:00:00Z
+
+    #[test]
+    fn medidor_en_vivo_cuenta_solo_la_ventana_reciente() {
+        let home = std::env::temp_dir().join(format!("inexotty-vivo-{}", std::process::id()));
+        let claude = home.join(".claude/projects/p");
+        let codex = home.join(".codex/sessions/2026/11/30");
+        std::fs::create_dir_all(&claude).unwrap();
+        std::fs::create_dir_all(&codex).unwrap();
+        let stamp = |ago: u64| {
+            let t = NOW - ago;
+            let (h, m, sec) = ((t % 86_400) / 3_600, (t % 3_600) / 60, t % 60);
+            format!("2026-11-30T{h:02}:{m:02}:{sec:02}Z")
+        };
+        let reply = |id: &str, ago: u64, out: u64| format!(
+            "{{\"timestamp\":\"{}\",\"requestId\":\"r\",\"message\":{{\"id\":\"{id}\",\"model\":\"m\",\"usage\":{{\"input_tokens\":10,\"output_tokens\":{out},\"cache_read_input_tokens\":5000}}}}}}\n", stamp(ago));
+        // La respuesta «a» se repite con más salida; «b» queda fuera de los 60 s.
+        std::fs::write(claude.join("s.jsonl"), reply("a", 20, 1) + &reply("a", 19, 40) + &reply("b", 300, 99) + "basura \"usage\"\n").unwrap();
+        let count = |ago: u64, input: u64, cached: u64, out: u64| format!(
+            "{{\"timestamp\":\"{}\",\"type\":\"event_msg\",\"payload\":{{\"type\":\"token_count\",\"info\":{{\"total_token_usage\":{{\"input_tokens\":{input},\"cached_input_tokens\":{cached},\"output_tokens\":{out}}}}}}}}}\n", stamp(ago));
+        // Parte de 100/5, sube a 300/145 hace 30 s (+60 de entrada sin caché y +4 de salida) y una lectura antigua no cuenta.
+        std::fs::write(codex.join("r.jsonl"), count(400, 50, 0, 1) + &count(200, 100, 40, 5) + &count(30, 300, 140, 9)).unwrap();
+        let live = live(&home, UNIX_EPOCH + Duration::from_secs(NOW), 60);
+        assert_eq!(live.claude, 10 + 40, "entrada y salida, sin caché y sin repetir");
+        assert_eq!(live.codex, (300 - 100) - (140 - 40) + (9 - 5), "lo que creció en la ventana");
+        assert_eq!(super::live(&home.join("no"), UNIX_EPOCH + Duration::from_secs(NOW), 60), Live::default());
+        std::fs::remove_dir_all(home).unwrap();
+    }
 
     #[test]
     fn fechas() {

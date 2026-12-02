@@ -44,12 +44,18 @@ Cada terminal de chat tiene sus ajustes, independientes de las demás. Se cambia
 | Ajuste | Qué permite al modelo | Por defecto |
 |---|---|---|
 | Internet | buscar (Wikipedia y respuestas de DuckDuckGo), leer una página HTTPS pública y abrir el navegador | sí |
-| Equipo | crear un archivo nuevo en la carpeta de trabajo, mostrarlo en Finder y abrir Finder, Calculator o TextEdit | sí |
+| Equipo | crear un archivo nuevo (sin sobrescribir), mostrarlo en Finder y abrir Finder, Calculator o TextEdit | sí |
 | Plugins | usar las herramientas de tus servidores MCP | sí (si hay servidores configurados) |
 
 En el chat se ve cada paso: la herramienta que propone el modelo, el recuadro de permiso, el resultado con su tiempo y, al final de cada respuesta, el tiempo y los tokens. Las respuestas se muestran con su formato (negritas, listas, enlaces y código). `INEXOTTY_OLLAMA` permite usar otro puerto de este mismo equipo (por ejemplo `http://127.0.0.1:11435`); cualquier otra dirección se ignora.
 
-Con un ajuste apagado, esas herramientas ni se le ofrecen al modelo. Con uno encendido, cada propuesta se muestra y pide un código nuevo para autorizarla. `/ajustes` resume el estado.
+Con un ajuste apagado, esas herramientas ni se le ofrecen al modelo. `/ajustes` resume el estado.
+
+**Permisos.** Por defecto las acciones de las herramientas activas se aprueban solas y se muestran igualmente (`✓ Aprobado automáticamente`), sin pedir ningún código. El ajuste «Aprobar las acciones automáticamente» del menú ⋯, o `/permisos preguntar`, vuelve a pedir un código nuevo para cada una; `/permisos auto` lo quita otra vez. Los límites no cambian: nunca se sobrescribe un archivo, las páginas solo pueden ser HTTPS públicas y las apps, solo Finder, Calculator o TextEdit. Un texto malicioso en una página podría pedirle al modelo una de esas acciones: si lees páginas que no controlas, usa `/permisos preguntar`.
+
+**Dónde guarda.** Lo que crea el modelo va a la carpeta **Descargas** si no pides otra ubicación. Con una ruta absoluta (o `~/…`) puede guardar en cualquier carpeta de tu carpeta personal, creando las que falten, salvo las ocultas (`.ssh`, `.config`…) y `Library`.
+
+**Medidor en vivo.** En el chat, mientras el modelo responde, una línea muestra los tokens generados, la velocidad (tok/s) y la memoria que Ollama tiene cargada; al terminar queda el resumen de la respuesta (tiempo, entrada, salida, velocidad y RAM). En la barra lateral, siempre a la vista y sin abrir ningún menú, **Tokens en vivo** suma los tokens del último minuto de Claude Code, Codex y los chats locales, con su curva y el reparto por agente, y la memoria de Ollama si hay modelos cargados. Los de Claude Code y Codex salen de los registros que ellos guardan y llegan al terminar cada respuesta; Gemini, Antigravity y opencode todavía no guardan cifras que se puedan leer.
 
 **Plugins (MCP).** Se leen de `~/.config/inexotty/mcp.json` con el formato habitual de otros clientes:
 

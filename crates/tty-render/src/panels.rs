@@ -107,7 +107,7 @@ impl GridRenderer {
     }
 
     /// Curva de barras finas: las antiguas atenuadas y la última a pleno color.
-    fn sparkline(&mut self, area: Rect, points: &[f32], tone: Tone, alpha: f32, layer: &mut Layer) {
+    pub(crate) fn sparkline(&mut self, area: Rect, points: &[f32], tone: Tone, alpha: f32, layer: &mut Layer) {
         let t = self.tokens();
         let color = self.tone(tone);
         let line = self.pt(1.0).max(1.0);

@@ -2,7 +2,7 @@
 //! así lo que se ve y lo que se pulsa no pueden desajustarse.
 
 use crate::{
-    agents::{Agent, Entry, Filter, Row, SideAction},
+    agents::{Agent, Entry, Filter, MeterRow, Row, SideAction},
     ecosystem::Dossier,
     layout::{PaneId, Rect},
 };
@@ -30,6 +30,7 @@ pub enum Kind {
     Launch(Agent),
     Dossier(Dossier),
     Control(SideAction, String),
+    Meter(MeterRow),
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -158,6 +159,11 @@ impl Layout {
                             }
                         }
                         y += px(46.0);
+                    }
+                    Row::Meter(meter) => {
+                        let height = if meter.note.is_empty() { px(66.0) } else { px(80.0) };
+                        push(Kind::Meter(meter.clone()), Rect { x, y, w: inner, h: height });
+                        y += height + px(6.0);
                     }
                     Row::Empty => {
                         push(Kind::Empty, Rect { x, y, w: inner, h: px(40.0) });
@@ -327,6 +333,22 @@ mod tests {
             assert!(trio[2].rect.x + trio[2].rect.w <= 248.0);
         }
         assert!(layout.items[3].rect.y >= layout.items[0].rect.y + layout.items[0].rect.h, "dos sesiones no se solapan");
+    }
+
+    #[test]
+    fn el_medidor_de_tokens_esta_siempre_a_la_vista_en_la_barra() {
+        let meter = |note: &str| MeterRow { value: "1,2 k tok/min".into(), detail: "Claude 800".into(), note: note.into(), points: vec![0, 5, 9] };
+        let rows = [Row::Search, Row::Meter(meter("")), Row::Control(SideAction::GlobalUsage, "Consumo global".into())];
+        let l = layout(1000.0, 1.0, 1, &rows);
+        let found: Vec<_> = l.items.iter().filter(|i| matches!(i.kind, Kind::Meter(_))).collect();
+        assert_eq!(found.len(), 1, "sin abrir ningún submenú");
+        let (m, next) = (found[0].rect, l.items.last().unwrap().rect);
+        assert!(m.y + m.h <= next.y && m.x + m.w <= 248.0);
+        assert_eq!(l.hit(m.x + 5.0, m.y + 5.0), Hit::Sidebar, "es informativo, no un botón");
+        // Con nota sobre la memoria del modelo la tarjeta crece sin pisar a la siguiente.
+        let taller = layout(1000.0, 1.0, 1, &[Row::Meter(meter("Ollama en RAM · 2.96 GiB")), Row::Control(SideAction::GlobalUsage, "x".into())]);
+        let (a, b) = (taller.items[0].rect, taller.items[1].rect);
+        assert!(a.h > m.h && a.y + a.h <= b.y);
     }
 
     #[test]

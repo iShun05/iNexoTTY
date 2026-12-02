@@ -5,9 +5,12 @@
 **Afecta a macOS**
 
 - **Ollama, con los demás agentes.** Aparece en «Nueva sesión» y en la paleta con la letra O. Abre una terminal de chat; si hay más de un modelo instalado, pregunta cuál usar (`/modelo` lo cambia en cualquier momento). OpenCode pasa a la letra D.
-- **Ajustes de cada terminal de chat:** internet, manipulación del equipo y plugins (servidores MCP), cada uno encendido o apagado, y cambio de modelo. Se cambian con el botón ⋯ de la sesión en la barra o escribiendo `/internet`, `/equipo` y `/plugins`; se aplican al siguiente mensaje y siguen pidiendo permiso para cada acción.
+- **Ajustes de cada terminal de chat:** internet, manipulación del equipo y plugins (servidores MCP), cada uno encendido o apagado, y cambio de modelo. Se cambian con el botón ⋯ de la sesión en la barra o escribiendo `/internet`, `/equipo` y `/plugins`; se aplican al siguiente mensaje.
 - **Búsqueda en internet** (`search_web`): consulta Wikipedia y las respuestas instantáneas de DuckDuckGo por direcciones fijas HTTPS.
-- **Plugins MCP** (stdio, protocolo 2025-11-25) desde `~/.config/inexotty/mcp.json`, con el formato `mcpServers` habitual. Los tres ajustes empiezan activos; los servidores arrancan solo si hay alguno configurado, y cada llamada muestra el servidor y pide un código nuevo.
+- **Plugins MCP** (stdio, protocolo 2025-11-25) desde `~/.config/inexotty/mcp.json`, con el formato `mcpServers` habitual. Los tres ajustes empiezan activos; los servidores arrancan solo si hay alguno configurado, y cada llamada muestra el servidor.
+- **Sin códigos a cada rato:** las acciones de las herramientas activas se aprueban solas y se muestran (`✓ Aprobado automáticamente`). «Aprobar las acciones automáticamente» en el menú ⋯, o `/permisos preguntar` y `/permisos auto`, lo cambian por terminal. Los límites de seguridad no cambian (no sobrescribe, HTTPS públicas, apps permitidas).
+- **Lo que crea el modelo va a Descargas** salvo que se pida otra ubicación; con ruta absoluta o `~/…` puede usar cualquier carpeta personal no oculta ni Library, creando las que falten.
+- **Medidor de tokens en vivo:** en el chat (streaming de Ollama) se ven tokens, tok/s y RAM mientras responde, y un resumen con la velocidad real de generación. En la barra, siempre a la vista, **Tokens en vivo** con curva y reparto entre Claude Code, Codex y chats locales, más la memoria de Ollama.
 - **Chat más visual y con los pasos a la vista:** muestra qué hace el modelo (pensando, herramienta propuesta, permiso en recuadro, resultado con su tiempo), con rueda de espera, Markdown con formato (negritas, listas, enlaces, código) ajustado al ancho de la terminal y un resumen por respuesta (tiempo, tokens y herramientas).
 - **Barra lateral:** cada sesión tiene ⋯ (ajustes, renombrar, consumo, cerrar) y × para cerrarla. «Liberar RAM de Ollama» es una sola fila y solo aparece con modelos cargados. Se retira la lista de modelos de la barra.
 - **Consumo con gráficos y datos:** tarjetas con valor y curva reciente (CPU, memoria, modelos en RAM, tokens), barras de reparto de tokens por agente y de cuota, y debajo las filas exactas y el historial.
@@ -20,6 +23,7 @@
 
 - La búsqueda integrada cubre Wikipedia y respuestas instantáneas; una búsqueda web completa se consigue con un plugin MCP de búsqueda.
 - El chat completo (modelo, ajustes, MCP y permisos) se probó contra un Ollama simulado con el mismo protocolo HTTP y un servidor MCP real; las pruebas con un modelo real siguen siendo manuales (`cargo test -- --ignored`).
+- Los registros de Claude Code y Codex llegan al terminar cada respuesta, no palabra a palabra; Gemini, Antigravity y opencode no tienen cifras legibles todavía.
 - Los ajustes independientes por terminal solo existen para los chats de Ollama; una shell normal ofrece renombrar, consumo y cierre.
 
 **Archivos y pruebas**

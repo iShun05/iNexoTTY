@@ -468,3 +468,28 @@ fn captura_del_chat() {
     let name = std::path::Path::new(&std::env::var_os("INEXOTTY_TRANSCRIPT").unwrap()).file_stem().unwrap().to_string_lossy().into_owned();
     gpu.draw(&scene, &name);
 }
+
+#[test]
+fn el_medidor_de_tokens_se_ve_en_la_barra_sin_abrir_nada() {
+    let Some(mut gpu) = Gpu::new() else { return };
+    let text = frame("Tú ❯ ");
+    let entries = [entry(1, "proyecto", "qwen3:4b-agente", Some(Agent::Ollama), Some(State::Working), true)];
+    let mut rows = rows_with_actions(&entries);
+    rows.insert(2, Row::Control(SideAction::GlobalUsage, "Consumo global".into()));
+    rows.insert(2, Row::Meter(tty_core::agents::MeterRow {
+        value: "1,2 k tok/min".into(),
+        detail: "Claude 800 · Codex 0 · Local 410".into(),
+        note: "Ollama en RAM · 2.96 GiB".into(),
+        points: vec![0, 0, 120, 480, 900, 700, 1200, 300, 800, 1200],
+    }));
+    let layout = Layout::compute(&Input { width: W as f32, height: H as f32, scale: SCALE, sidebar: 1.0, tabs: 1, fullscreen: false, rows: &rows, scroll: 0.0 });
+    let pane = Pane { id: 1, area: layout.content, frame: &text, selected: None, marks: &[], focused: true, preedit: "", banner: None, link: &[], scroll: None };
+    let tabs = [TabLabel { title: "qwen3:4b-agente".into(), agent: Some(Agent::Ollama), attention: false }];
+    let side = SideView { filter: Filter::All, query: "", searching: false, pulse: 0.3 };
+    let scene = Scene { layout: &layout, panes: std::slice::from_ref(&pane), tabs: &tabs, active_tab: 0, highlight: layout.tabs[0], hover: Hover::default(), sidebar: side, palette: None, usage: None, menu: None, fade: 0.0 };
+    let image = gpu.draw(&scene, "medidor");
+    let meter = layout.items.iter().find(|i| matches!(i.kind, Kind::Meter(_))).unwrap().rect;
+    let mint = |p: Rgb| p.0.abs_diff(0x9e) < 40 && p.1.abs_diff(0xe6) < 40 && p.2.abs_diff(0xc8) < 40;
+    assert!(image.count(meter, mint) > 60, "curva y cifra del medidor");
+    assert!(image.count(meter, |p| p.0 > 120) > 100, "texto del reparto y de la memoria");
+}

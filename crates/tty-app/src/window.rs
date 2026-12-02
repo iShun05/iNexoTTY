@@ -11,7 +11,7 @@ use std::{
 
 use tty_config::{Config, THEMES, Theme};
 use tty_core::{
-    agents::{self, Agent, Entry, Filter, Row as SideRow, SideAction, State as AgentState},
+    agents::{self, Agent, Entry, Filter, MeterRow, Row as SideRow, SideAction, State as AgentState},
     chrome::{self, Hit, Layout},
     ecosystem::{self, Dossier},
     motion::Tween,
@@ -80,6 +80,8 @@ pub enum Event {
     /// Terminó la lectura de los registros de uso.
     Usage(u64, Dashboard),
     Telemetry(TelemetrySampler, TelemetryFrame),
+    /// Tokens de los últimos 60 s en los registros de Claude Code y Codex.
+    Live(usage::Live),
     /// Lista de modelos de Ollama y, si se pidió avisar, el resultado de la operación.
     Models(Result<(Vec<String>, Option<String>), String>, bool),
 }
@@ -130,6 +132,7 @@ enum MenuAction {
     Web,
     Equipment,
     Plugins,
+    Approvals,
     FreeRam,
     Rename,
     Usage,
@@ -258,6 +261,11 @@ pub struct App {
     usage_request: u64,
     telemetry: Option<TelemetrySampler>,
     telemetry_at: Option<Instant>,
+    /// Medidor de tokens en vivo de la barra.
+    meter_at: Option<Instant>,
+    meter_points: std::collections::VecDeque<u32>,
+    meter_local: std::collections::VecDeque<(Instant, u64)>,
+    meter_now: (usage::Live, u64),
     latest_usage: Option<TelemetryFrame>,
     run_id: u64,
     usage_title: String,
@@ -347,6 +355,10 @@ impl App {
             usage_request: 0,
             telemetry: Some(TelemetrySampler::default()),
             telemetry_at: None,
+            meter_at: None,
+            meter_points: std::collections::VecDeque::new(),
+            meter_local: std::collections::VecDeque::new(),
+            meter_now: (usage::Live::default(), 0),
             latest_usage: None,
             run_id: std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_nanos() as u64,
             usage_title: String::new(),
@@ -765,6 +777,48 @@ impl App {
             }
         }
         let _ = std::fs::remove_file(path);
+    }
+
+    /// Lee en segundo plano los tokens recientes de los registros de los agentes.
+    fn sample_meter(&mut self) {
+        let (home, proxy) = (self.home.clone(), self.proxy.clone());
+        std::thread::spawn(move || {
+            let live = usage::live(&home, std::time::SystemTime::now(), 60);
+            let _ = proxy.send_event(Event::Live(live));
+        });
+    }
+
+    /// Suma lo que han consumido los chats locales (por sus contadores) en el último minuto.
+    fn local_tokens_per_minute(&mut self) -> u64 {
+        let total: u64 = self
+            .panes
+            .values()
+            .filter_map(|p| p.counters.as_deref().and_then(Self::token_usage))
+            .map(|t| t.prompt + t.generated)
+            .sum();
+        let now = Instant::now();
+        self.meter_local.push_back((now, total));
+        while self.meter_local.len() > 1 && self.meter_local.front().is_some_and(|(at, _)| now.duration_since(*at) > Duration::from_secs(60)) {
+            self.meter_local.pop_front();
+        }
+        total.saturating_sub(self.meter_local.front().map_or(total, |(_, t)| *t))
+    }
+
+    fn meter_row(&self) -> MeterRow {
+        let (live, local) = self.meter_now;
+        let total = live.claude + live.codex + local;
+        let note = self
+            .latest_usage
+            .as_ref()
+            .and_then(|f| f.model_bytes)
+            .filter(|bytes| *bytes > 0)
+            .map_or_else(String::new, |bytes| format!("Ollama en RAM · {}", crate::usage_view::size(bytes)));
+        MeterRow {
+            value: format!("{} tok/min", usage::short(total)),
+            detail: format!("Claude {} · Codex {} · Local {}", usage::short(live.claude), usage::short(live.codex), usage::short(local)),
+            note,
+            points: self.meter_points.iter().copied().collect(),
+        }
     }
 
     fn sample_usage(&mut self) {
@@ -1214,6 +1268,7 @@ impl App {
         }
         let mut rows = agents::sidebar_rows(&entries, self.filter, &self.side_query, &installed, &self.dossiers);
         rows.insert(2, SideRow::Control(SideAction::GlobalUsage, "Consumo global".into()));
+        rows.insert(2, SideRow::Meter(self.meter_row()));
         let mut rows: Vec<_> = rows.into_iter().flat_map(|row| {
             let extra = match &row {
                 SideRow::Session(entry) => vec![
@@ -1354,6 +1409,7 @@ impl App {
             items.push(item(MenuAction::Web, "Búsqueda y lectura en internet", String::new(), Some(chat.web), false));
             items.push(item(MenuAction::Equipment, "Manipulación del equipo", String::new(), Some(chat.equipment), false));
             items.push(item(MenuAction::Plugins, "Plugins y servidores MCP", String::new(), Some(chat.plugins), false));
+            items.push(item(MenuAction::Approvals, "Aprobar las acciones automáticamente", String::new(), Some(chat.auto_approve), false));
             items.push(item(MenuAction::FreeRam, "Liberar la RAM de los modelos", String::new(), None, false));
         }
         items.push(item(MenuAction::Rename, "Renombrar la pestaña", String::new(), None, false));
@@ -1422,6 +1478,7 @@ impl App {
             MenuAction::Web => self.update_chat(id, |s| s.web = !s.web),
             MenuAction::Equipment => self.update_chat(id, |s| s.equipment = !s.equipment),
             MenuAction::Plugins => self.update_chat(id, |s| s.plugins = !s.plugins),
+            MenuAction::Approvals => self.update_chat(id, |s| s.auto_approve = !s.auto_approve),
             MenuAction::FreeRam => self.unload_models(),
             MenuAction::Rename => {
                 self.menu = None;
@@ -2684,6 +2741,17 @@ impl ApplicationHandler<Event> for App {
                 }
                 self.redraw();
             }
+            Event::Live(live) => {
+                let local = self.local_tokens_per_minute();
+                self.meter_now = (live, local);
+                self.meter_points.push_back(u32::try_from(live.claude + live.codex + local).unwrap_or(u32::MAX));
+                while self.meter_points.len() > 40 {
+                    self.meter_points.pop_front();
+                }
+                if self.sidebar {
+                    self.redraw();
+                }
+            }
             Event::Telemetry(sampler, frame) => {
                 self.telemetry = Some(sampler);
                 self.latest_usage = Some(frame);
@@ -2745,6 +2813,15 @@ impl ApplicationHandler<Event> for App {
         } else {
             self.telemetry_at = None;
         }
+        // El medidor de la barra se renueva cada pocos segundos mientras la barra está a la vista.
+        if self.sidebar && !self.bench {
+            if self.meter_at.is_none_or(|at| at <= Instant::now()) {
+                self.meter_at = Some(Instant::now() + Duration::from_secs(3));
+                self.sample_meter();
+            }
+        } else {
+            self.meter_at = None;
+        }
         if self.input_bench && self.state.is_some() && self.input_probes_sent < 30 {
             let at = *self.input_probe_at.get_or_insert_with(|| Instant::now() + Duration::from_secs(2));
             if at <= Instant::now() {
@@ -2757,7 +2834,7 @@ impl ApplicationHandler<Event> for App {
         } else {
             self.input_probe_at = None;
         }
-        let wake = [next.map(|at| at + CONFIRM), self.poll_at, self.next_pulse, self.save_at, self.telemetry_at, self.input_probe_at].into_iter().flatten().min();
+        let wake = [next.map(|at| at + CONFIRM), self.poll_at, self.next_pulse, self.save_at, self.telemetry_at, self.meter_at, self.input_probe_at].into_iter().flatten().min();
         event_loop.set_control_flow(wake.map_or(ControlFlow::Wait, ControlFlow::WaitUntil));
         if changed {
             self.redraw();

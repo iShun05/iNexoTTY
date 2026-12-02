@@ -9,7 +9,7 @@ use std::{
     io::Write,
     sync::{
         Arc,
-        atomic::{AtomicBool, Ordering},
+        atomic::{AtomicBool, AtomicU64, Ordering},
     },
     thread::JoinHandle,
     time::{Duration, Instant},
@@ -42,6 +42,21 @@ pub fn terminal_width() -> usize {
     80
 }
 
+/// Lo que el modelo ha hecho hasta ahora en esta respuesta, para el medidor en vivo.
+#[derive(Default)]
+pub struct Meter {
+    /// Tokens generados en esta respuesta.
+    pub generated: AtomicU64,
+    /// Memoria que Ollama tiene cargada; 0 si no se conoce.
+    pub ram: AtomicU64,
+}
+
+/// Memoria legible con coma decimal: `812 MiB`, `2,96 GiB`.
+pub fn size(bytes: u64) -> String {
+    let mib = bytes as f64 / 1_048_576.0;
+    if mib >= 1024.0 { format!("{:.2} GiB", mib / 1024.0).replace('.', ",") } else { format!("{mib:.0} MiB") }
+}
+
 /// Rueda de espera con el tiempo transcurrido, en una sola línea que se borra al parar.
 pub struct Spinner {
     stop: Arc<AtomicBool>,
@@ -50,17 +65,41 @@ pub struct Spinner {
 
 impl Spinner {
     pub fn start(label: &str) -> Self {
+        Self::run(label, None)
+    }
+
+    /// Rueda con medidor en vivo: tokens, velocidad y memoria del modelo.
+    pub fn start_meter(idle: &str, meter: Arc<Meter>) -> Self {
+        Self::run(idle, Some(meter))
+    }
+
+    fn run(label: &str, meter: Option<Arc<Meter>>) -> Self {
         const FRAMES: [&str; 10] = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"];
         let stop = Arc::new(AtomicBool::new(false));
         let flag = Arc::clone(&stop);
         let label = label.to_owned();
         let handle = std::thread::spawn(move || {
             let started = Instant::now();
+            let mut first_token: Option<Instant> = None;
             let mut frame = 0usize;
             while !flag.load(Ordering::Relaxed) {
                 let seconds = started.elapsed().as_secs();
                 let time = if seconds >= 2 { format!(" · {seconds} s") } else { String::new() };
-                print!("\r\x1b[2K  {ACCENT}{}{RESET} {DIM}{label}…{time}{RESET}", FRAMES[frame % FRAMES.len()]);
+                let mut line = format!("{label}…{time}");
+                if let Some(meter) = &meter {
+                    let tokens = meter.generated.load(Ordering::Relaxed);
+                    let ram = meter.ram.load(Ordering::Relaxed);
+                    let ram = if ram > 0 { format!(" · RAM {}", size(ram)) } else { String::new() };
+                    if tokens > 0 {
+                        let begun = *first_token.get_or_insert_with(Instant::now);
+                        let elapsed = begun.elapsed().as_secs_f64().max(0.25);
+                        let rate = format!("{:.1}", tokens as f64 / elapsed).replace('.', ",");
+                        line = format!("Generando · {tokens} tokens · {rate} tok/s{ram}{time}");
+                    } else {
+                        line = format!("{label}…{ram}{time}");
+                    }
+                }
+                print!("\r\x1b[2K  {ACCENT}{}{RESET} {DIM}{line}{RESET}", FRAMES[frame % FRAMES.len()]);
                 let _ = std::io::stdout().flush();
                 frame += 1;
                 std::thread::sleep(Duration::from_millis(90));
@@ -410,6 +449,12 @@ mod tests {
         let lines = render_markdown("```rust\nlet a = **b**;\n```\nhola\u{1b}[31m rojo", 60);
         assert_eq!(plain(&lines[0]), "│ let a = **b**;");
         assert!(!lines[1].contains('\u{1b}'), "el escape del modelo se neutraliza: {:?}", lines[1]);
+    }
+
+    #[test]
+    fn memoria_legible() {
+        assert_eq!(size(812 * 1_048_576), "812 MiB");
+        assert_eq!(size(3 * 1_073_741_824), "3,00 GiB");
     }
 
     #[test]

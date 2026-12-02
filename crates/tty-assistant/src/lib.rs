@@ -142,6 +142,8 @@ pub enum Step {
     Thinking { round: usize },
     /// El modelo ha contestado; `tools` es cuántas herramientas pide.
     Replied { tools: usize },
+    /// Llegan palabras del modelo: totales de la sesión, en vivo.
+    Generating { prompt: u64, generated: u64 },
     /// El modelo propone una herramienta; se mostrará antes de pedir permiso.
     Tool { name: String, args: Value },
     Denied,
@@ -170,8 +172,8 @@ fn builtin_tools() -> Vec<Value> {
     vec![
         json!({"type":"function", "function":{"name":"search_web", "description":"Busca en Wikipedia y en las respuestas instantáneas de DuckDuckGo con permiso del usuario. Devuelve títulos, resúmenes y enlaces; para leer una página completa usa read_web", "parameters":{"type":"object", "required":["query"], "properties":{"query":{"type":"string"}}}}}),
         json!({"type":"function", "function":{"name":"read_web", "description":"Lee una página HTTPS pública con permiso del usuario", "parameters":{"type":"object", "required":["url"], "properties":{"url":{"type":"string"}}}}}),
-        json!({"type":"function", "function":{"name":"create_file", "description":"Crea un archivo nuevo en el directorio de trabajo con permiso del usuario", "parameters":{"type":"object", "required":["path", "content"], "properties":{"path":{"type":"string"}, "content":{"type":"string"}}}}}),
-        json!({"type":"function", "function":{"name":"reveal_workspace_item", "description":"Muestra un archivo existente del espacio de trabajo en Finder con permiso del usuario", "parameters":{"type":"object", "required":["path"], "properties":{"path":{"type":"string"}}}}}),
+        json!({"type":"function", "function":{"name":"create_file", "description":"Crea un archivo nuevo, sin sobrescribir. Sin ruta absoluta se guarda en la carpeta de Descargas del usuario; para otra ubicación indica una ruta absoluta dentro de su carpeta personal. Se crean las carpetas que falten", "parameters":{"type":"object", "required":["path", "content"], "properties":{"path":{"type":"string"}, "content":{"type":"string"}}}}}),
+        json!({"type":"function", "function":{"name":"reveal_workspace_item", "description":"Muestra en Finder un archivo existente. Sin ruta absoluta se busca en la carpeta de Descargas del usuario", "parameters":{"type":"object", "required":["path"], "properties":{"path":{"type":"string"}}}}}),
         json!({"type":"function", "function":{"name":"open_application", "description":"Abre Finder, Calculator o TextEdit en macOS con permiso del usuario", "parameters":{"type":"object", "required":["name"], "properties":{"name":{"type":"string", "enum":["Finder", "Calculator", "TextEdit"]}}}}}),
         json!({"type":"function", "function":{"name":"open_browser", "description":"Abre una URL HTTPS en el navegador con permiso del usuario", "parameters":{"type":"object", "required":["url"], "properties":{"url":{"type":"string"}}}}}),
     ]
@@ -312,15 +314,21 @@ impl Chat {
             return Err("El modelo no está disponible en local".into());
         }
         let mut messages = self.messages.clone();
+        if messages.first().is_none_or(|m| m["role"] != "system") {
+            messages.insert(0, json!({"role":"system", "content": system_prompt(workspace)}));
+        }
         messages.push(json!({"role":"user", "content":text}));
         for round in 1..=5 {
             steps(Step::Thinking { round });
-            let mut request = json!({"model": format!("{}:local", self.model), "messages": messages, "stream": false});
+            let mut request = json!({"model": format!("{}:local", self.model), "messages": messages, "stream": true});
             let tools = tools_schema(&self.settings, self.servers.as_ref());
             if !tools.is_empty() {
                 request["tools"] = Value::Array(tools);
             }
-            let response = api("/api/chat", Some(&request))?;
+            let (prompt_so_far, generated_so_far) = (self.usage.prompt, self.usage.generated);
+            let response = stream_chat(&request, |n| {
+                steps(Step::Generating { prompt: prompt_so_far, generated: generated_so_far + n });
+            })?;
             self.usage.prompt = self
                 .usage
                 .prompt
@@ -411,8 +419,10 @@ impl Chat {
                             .and_then(read_web),
                         "create_file" => match (args["path"].as_str(), args["content"].as_str()) {
                             (Some(path), Some(content)) => {
-                                create_file(workspace, Path::new(path), content)
-                                    .map(|_| "Archivo creado".to_owned())
+                                resolve_save(workspace, path).and_then(|(root, relative)| {
+                                    create_file(&root, &relative, content)
+                                        .map(|()| format!("Archivo creado en {}", root.join(&relative).display()))
+                                })
                             }
                             _ => Err("Faltan path o content".to_owned()),
                         },
@@ -461,6 +471,80 @@ impl Chat {
         )?;
         Ok(())
     }
+}
+
+/// Instrucciones fijas para el modelo: idioma, dónde guarda y que la app ya gestiona los permisos.
+fn system_prompt(save_dir: &Path) -> String {
+    format!(
+        "Eres el asistente local de la terminal iNexoTTY. Responde en español y con brevedad. \
+         Usa las herramientas cuando ayuden y no pidas permiso por escrito: la aplicación se encarga. \
+         Los archivos que crees sin una ubicación indicada se guardan en la carpeta de Descargas ({}); \
+         si el usuario pide otra ubicación, usa su ruta absoluta dentro de su carpeta personal.",
+        save_dir.display()
+    )
+}
+
+/// Respuesta de `/api/chat` en streaming. Cada fragmento con contenido avisa a `on_token` del
+/// número de fragmentos recibidos, que equivale a los tokens generados hasta ahora.
+fn stream_chat(body: &Value, mut on_token: impl FnMut(u64)) -> Result<Value, String> {
+    let curl = if cfg!(target_os = "macos") { "/usr/bin/curl" } else { "curl" };
+    let url = format!("{}/api/chat", ollama_base());
+    let mut child = Command::new(curl)
+        .args([
+            "--disable", "--globoff", "--silent", "--show-error", "--fail", "--noproxy", "*", "--no-buffer",
+            "--connect-timeout", "5", "--max-time", "900", "--request", "POST",
+            "--header", "Content-Type: application/json", "--data-binary", "@-",
+        ])
+        .arg(&url)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|e| format!("No se pudo iniciar curl: {e}"))?;
+    child.stdin.take().ok_or("No se pudo abrir la entrada de curl")?.write_all(body.to_string().as_bytes()).map_err(|e| e.to_string())?;
+    let stdout = child.stdout.take().ok_or("No se pudo leer la salida de curl")?;
+    let (mut content, mut calls, mut chunks) = (String::new(), Vec::<Value>::new(), 0u64);
+    let mut counts = (Value::Null, Value::Null);
+    for line in io::BufReader::new(stdout).lines() {
+        let line = line.map_err(|e| e.to_string())?;
+        if line.trim().is_empty() {
+            continue;
+        }
+        let part: Value = serde_json::from_str(&line).map_err(|e| format!("Respuesta de Ollama inválida: {e}"))?;
+        if let Some(error) = part["error"].as_str() {
+            return Err(format!("Ollama: {error}"));
+        }
+        let message = &part["message"];
+        let mut grew = false;
+        for key in ["content", "thinking"] {
+            if let Some(text) = message[key].as_str().filter(|t| !t.is_empty()) {
+                if key == "content" {
+                    content.push_str(text);
+                }
+                grew = true;
+            }
+        }
+        if let Some(found) = message["tool_calls"].as_array() {
+            calls.extend(found.iter().cloned());
+            grew = true;
+        }
+        if grew {
+            chunks += 1;
+            on_token(chunks);
+        }
+        if part.get("eval_count").is_some() {
+            counts = (part["prompt_eval_count"].clone(), part["eval_count"].clone());
+        }
+    }
+    let output = child.wait_with_output().map_err(|e| e.to_string())?;
+    if !output.status.success() && content.is_empty() && calls.is_empty() {
+        return Err(format!("Error de conexión: {}", String::from_utf8_lossy(&output.stderr).trim()));
+    }
+    let mut message = json!({"role": "assistant", "content": content});
+    if !calls.is_empty() {
+        message["tool_calls"] = Value::Array(calls);
+    }
+    Ok(json!({"message": message, "prompt_eval_count": counts.0, "eval_count": counts.1}))
 }
 
 /// Quita etiquetas HTML y entidades básicas de un fragmento de resultado.
@@ -652,7 +736,12 @@ pub fn create_file(workspace: &Path, relative: &Path, content: &str) -> Result<(
             } else {
                 libc::O_RDONLY | libc::O_DIRECTORY | libc::O_CLOEXEC | libc::O_NOFOLLOW
             };
-            let fd = unsafe { libc::openat(dir.as_raw_fd(), name.as_ptr(), flags, 0o600) };
+            let mut fd = unsafe { libc::openat(dir.as_raw_fd(), name.as_ptr(), flags, 0o600) };
+            // Una carpeta intermedia que falta se crea, sin seguir enlaces.
+            if fd < 0 && !final_part && io::Error::last_os_error().kind() == io::ErrorKind::NotFound {
+                unsafe { libc::mkdirat(dir.as_raw_fd(), name.as_ptr(), 0o755) };
+                fd = unsafe { libc::openat(dir.as_raw_fd(), name.as_ptr(), flags, 0o600) };
+            }
             if fd < 0 {
                 return Err(io::Error::last_os_error().to_string());
             }
@@ -673,7 +762,47 @@ pub fn create_file(workspace: &Path, relative: &Path, content: &str) -> Result<(
     }
 }
 
+/// Carpeta donde se guarda lo que se crea si no se pide otra: Descargas, o la carpeta actual.
+pub fn default_dir() -> std::path::PathBuf {
+    std::env::var_os("HOME")
+        .map(|home| std::path::PathBuf::from(home).join("Downloads"))
+        .filter(|dir| dir.is_dir())
+        .or_else(|| std::env::current_dir().ok())
+        .unwrap_or_else(|| std::path::PathBuf::from("."))
+}
+
+/// Destino de un archivo: una ruta relativa va a `base` (Descargas); una absoluta o `~/…` solo
+/// se admite dentro de la carpeta personal y fuera de las carpetas ocultas y de Library.
+/// Devuelve la carpeta raíz y la ruta bajo ella, para crear sin salirse ni seguir enlaces.
+pub fn resolve_save(base: &Path, requested: &str) -> Result<(std::path::PathBuf, std::path::PathBuf), String> {
+    resolve_with(std::env::var_os("HOME").map(std::path::PathBuf::from), base, requested)
+}
+
+fn resolve_with(home: Option<std::path::PathBuf>, base: &Path, requested: &str) -> Result<(std::path::PathBuf, std::path::PathBuf), String> {
+    let requested = requested.trim();
+    let expanded = match (requested.strip_prefix("~/"), &home) {
+        (Some(rest), Some(home)) => home.join(rest),
+        _ => std::path::PathBuf::from(requested),
+    };
+    if !expanded.is_absolute() {
+        return Ok((base.to_path_buf(), expanded));
+    }
+    let home = home.ok_or("No se conoce la carpeta personal")?;
+    let relative = expanded
+        .strip_prefix(&home)
+        .map_err(|_| "Solo se puede guardar dentro de tu carpeta personal; para Descargas usa una ruta relativa".to_owned())?;
+    let mut parts = relative.components();
+    let protected = parts.clone().any(|c| matches!(c, Component::Normal(n) if n.to_string_lossy().starts_with('.')))
+        || matches!(parts.next(), Some(Component::Normal(n)) if n == "Library");
+    if protected {
+        return Err("Esa carpeta está protegida".into());
+    }
+    Ok((home, relative.to_path_buf()))
+}
+
 fn workspace_item(workspace: &Path, relative: &Path) -> Result<std::path::PathBuf, String> {
+    let (workspace, relative) = resolve_save(workspace, &relative.to_string_lossy())?;
+    let (workspace, relative) = (workspace.as_path(), relative.as_path());
     if relative.as_os_str().is_empty()
         || relative
             .components()
@@ -796,6 +925,43 @@ fn notify_terminal() {
     }
 }
 
+/// Consulta cada dos segundos cuánta memoria tiene Ollama cargada y la deja en el medidor.
+struct RamPoller {
+    stop: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    handle: Option<std::thread::JoinHandle<()>>,
+}
+
+impl RamPoller {
+    fn start(meter: std::sync::Arc<view::Meter>) -> Self {
+        use std::sync::atomic::Ordering;
+        let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let flag = std::sync::Arc::clone(&stop);
+        let handle = std::thread::spawn(move || {
+            let mut waited = 2_000u32;
+            while !flag.load(Ordering::Relaxed) {
+                if waited >= 2_000 {
+                    waited = 0;
+                    if let Ok(models) = Chat::running_models() {
+                        meter.ram.store(models.iter().fold(0u64, |sum, m| sum.saturating_add(m.size)), Ordering::Relaxed);
+                    }
+                }
+                std::thread::sleep(std::time::Duration::from_millis(100));
+                waited += 100;
+            }
+        });
+        Self { stop, handle: Some(handle) }
+    }
+}
+
+impl Drop for RamPoller {
+    fn drop(&mut self) {
+        self.stop.store(true, std::sync::atomic::Ordering::Relaxed);
+        if let Some(handle) = self.handle.take() {
+            let _ = handle.join();
+        }
+    }
+}
+
 /// Pide un código nuevo antes de una acción. `action` puede tener varias líneas.
 fn consent(action: &str) -> bool {
     use view::{AMBER, BOLD, RESET};
@@ -867,6 +1033,7 @@ fn show_status(settings: &Settings, chat: &Chat) {
     let plugins_label = if settings.plugins && plugins > 0 { format!("plugins · {plugins} herramientas") } else { "plugins".to_owned() };
     println!("  {DIM}modelo{RESET} {BOLD}{}{RESET}", terminal_safe(model));
     println!("  {}   {}   {}", switch("internet", settings.web), switch("equipo", settings.equipment), switch("plugins", settings.plugins).replace("plugins", &plugins_label));
+    println!("  {}", switch(if settings.auto_approve { "acciones aprobadas automáticamente" } else { "cada acción pide permiso" }, settings.auto_approve));
 }
 
 fn show_notes(notes: impl IntoIterator<Item = String>) {
@@ -892,7 +1059,8 @@ fn consent_text(workspace: &Path, name: &str, args: &Value) -> String {
     match name {
         "create_file" => {
             if let Some(path) = args["path"].as_str() {
-                text.push_str(&format!("\ndestino: {}", workspace.join(path).display()));
+                let shown = resolve_save(workspace, path).map_or_else(|e| e, |(root, rel)| root.join(rel).display().to_string());
+                text.push_str(&format!("\ndestino: {shown}"));
             }
         }
         "reveal_workspace_item" => {
@@ -929,13 +1097,13 @@ pub fn run_interactive(model: Option<&str>, counter_path: &Path) -> Result<(), S
     let mut chat = Chat::new(chosen.clone());
     let mut current = Settings { model: chosen, ..saved };
     println!();
-    println!("  {ACCENT}●{RESET} {BOLD}Ollama{RESET}  {DIM}chat local · cada acción pide permiso{RESET}");
+    println!("  {ACCENT}●{RESET} {BOLD}Ollama{RESET}  {DIM}chat local{RESET}");
     show_notes(apply_settings(&mut chat, current.clone(), true));
     current = chat.settings().clone();
     save_settings(&settings_file, &current);
     write_usage(counter_path, chat.usage)?;
     show_status(&current, &chat);
-    println!("  {DIM}/ajustes  /modelo  /internet  /equipo  /plugins  /salir{RESET}");
+    println!("  {DIM}/ajustes  /modelo  /internet  /equipo  /plugins  /permisos  /salir{RESET}");
     println!("  {DIM}/tokens  /descargar  /web URL  /abrir URL  /crear RUTA{RESET}\n");
     let prompt = format!("{ACCENT}{BOLD}Tú ❯{RESET} ");
     loop {
@@ -995,11 +1163,18 @@ pub fn run_interactive(model: Option<&str>, counter_path: &Path) -> Result<(), S
             show_status(&current, &chat);
             continue;
         }
-        if matches!(command, "/internet" | "/equipo" | "/plugins") {
+        if matches!(command, "/internet" | "/equipo" | "/plugins" | "/permisos") {
             let field = match command {
                 "/internet" => &mut current.web,
                 "/equipo" => &mut current.equipment,
+                "/permisos" => &mut current.auto_approve,
                 _ => &mut current.plugins,
+            };
+            // `/permisos preguntar` equivale a apagar la aprobación automática.
+            let argument = match argument.trim() {
+                "auto" | "automático" | "automatico" => "on",
+                "preguntar" | "manual" => "off",
+                other => other,
             };
             match parse_toggle(argument, *field) {
                 Some(on) => *field = on,
@@ -1059,18 +1234,11 @@ pub fn run_interactive(model: Option<&str>, counter_path: &Path) -> Result<(), S
                 continue;
             }
             let content = line("  Contenido (una línea): ").map_err(|e| e.to_string())?;
-            if consent(&format!(
-                "Crear un archivo: {}",
-                std::env::current_dir()
-                    .unwrap_or_default()
-                    .join(path)
-                    .display()
-            )) {
-                match std::env::current_dir()
-                    .map_err(|e| e.to_string())
-                    .and_then(|root| create_file(&root, Path::new(path), &content))
-                {
-                    Ok(()) => println!("  {GREEN}✓{RESET} Archivo creado."),
+            let target = resolve_save(&default_dir(), path);
+            let shown = target.as_ref().map_or_else(|e| e.clone(), |(root, rel)| root.join(rel).display().to_string());
+            if current.auto_approve || consent(&format!("Crear un archivo: {shown}")) {
+                match target.and_then(|(root, rel)| create_file(&root, &rel, &content).map(|()| root.join(rel))) {
+                    Ok(full) => println!("  {GREEN}✓{RESET} Archivo creado en {}", terminal_safe(&full.display().to_string())),
                     Err(e) => eprintln!("  {RED}✗{RESET} {}", terminal_safe(&e)),
                 }
             }
@@ -1079,9 +1247,16 @@ pub fn run_interactive(model: Option<&str>, counter_path: &Path) -> Result<(), S
         if input.trim().is_empty() {
             continue;
         }
-        let workspace = std::env::current_dir().map_err(|e| e.to_string())?;
+        let workspace = default_dir();
+        let auto = current.auto_approve;
         let started = std::time::Instant::now();
         let before = chat.usage;
+        let meter = std::sync::Arc::new(view::Meter::default());
+        let ram = RamPoller::start(std::sync::Arc::clone(&meter));
+        let mut live_written = std::time::Instant::now();
+        // La velocidad se mide solo mientras el modelo escribe, sin la lectura del prompt.
+        let mut gen_started: Option<std::time::Instant> = None;
+        let mut gen_time = std::time::Duration::ZERO;
         let mut spinner: Option<view::Spinner> = None;
         let mut tools_used = 0usize;
         let mut stepped = false;
@@ -1089,15 +1264,40 @@ pub fn run_interactive(model: Option<&str>, counter_path: &Path) -> Result<(), S
         let result = chat.send_with_steps(
             &input,
             &workspace,
-            |name, args| consent(&consent_text(&workspace, name, args)),
+            |name, args| {
+                if auto {
+                    // Aprobada sin pedir nada: se ve igualmente qué se hace y dónde.
+                    println!("    {GREEN}✓{RESET} {DIM}Aprobado automáticamente{RESET}");
+                    true
+                } else {
+                    consent(&consent_text(&workspace, name, args))
+                }
+            },
             |step| {
+                // Los tokens en vivo solo actualizan el medidor; el resto de pasos reescribe la línea.
+                if let Step::Generating { prompt, generated } = &step {
+                    gen_started.get_or_insert_with(std::time::Instant::now);
+                    meter.generated.store(generated.saturating_sub(before.generated), std::sync::atomic::Ordering::Relaxed);
+                    // El panel de consumo de la app lee este archivo: se renueva unas veces por segundo.
+                    if live_written.elapsed() >= std::time::Duration::from_millis(400) {
+                        live_written = std::time::Instant::now();
+                        let _ = write_usage(counter_path, TokenUsage { prompt: *prompt, generated: *generated });
+                    }
+                    return;
+                }
                 // Cada paso para y borra la rueda anterior antes de escribir.
                 spinner = None;
                 match step {
+                    Step::Generating { .. } => {}
                     Step::Thinking { round } => {
-                        spinner = Some(view::Spinner::start(if round == 1 { "Pensando" } else { "Analizando el resultado" }));
+                        meter.generated.store(0, std::sync::atomic::Ordering::Relaxed);
+                        spinner = Some(view::Spinner::start_meter(if round == 1 { "Pensando" } else { "Analizando el resultado" }, std::sync::Arc::clone(&meter)));
                     }
-                    Step::Replied { .. } => {}
+                    Step::Replied { .. } => {
+                        if let Some(at) = gen_started.take() {
+                            gen_time += at.elapsed();
+                        }
+                    }
                     Step::Tool { name, args } => {
                         stepped = true;
                         let (label, detail) = view::describe(&name, &args);
@@ -1115,6 +1315,7 @@ pub fn run_interactive(model: Option<&str>, counter_path: &Path) -> Result<(), S
             },
         );
         drop(spinner);
+        drop(ram);
         if let Err(e) = write_usage(counter_path, chat.usage) {
             eprintln!("  {RED}✗{RESET} No se pudieron guardar los tokens: {e}");
         }
@@ -1139,8 +1340,17 @@ pub fn run_interactive(model: Option<&str>, counter_path: &Path) -> Result<(), S
                     1 => " · 1 herramienta".to_owned(),
                     n => format!(" · {n} herramientas"),
                 };
+                let speed = if output_tokens > 0 && gen_time.as_secs_f64() >= 0.05 {
+                    format!(" · {:.1} tok/s", output_tokens as f64 / gen_time.as_secs_f64()).replace('.', ",")
+                } else {
+                    String::new()
+                };
+                let memory = match meter.ram.load(std::sync::atomic::Ordering::Relaxed) {
+                    0 => String::new(),
+                    bytes => format!(" · RAM {}", view::size(bytes)),
+                };
                 println!(
-                    "\n  {DIM}↳ {} · {input_tokens} entrada · {output_tokens} salida{tools}{RESET}\n",
+                    "\n  {DIM}↳ {} · {input_tokens} entrada · {output_tokens} salida{speed}{memory}{tools}{RESET}\n",
                     view::seconds(started.elapsed())
                 );
             }
@@ -1181,6 +1391,30 @@ mod tests {
         for bad in ["http://192.168.1.5:11434", "https://127.0.0.1", "http://ejemplo.com", "http://127.0.0.1:1/ruta", "http://u:p@127.0.0.1", "http://[::1]:1", "x"] {
             assert!(!is_local_base(bad), "{bad}");
         }
+    }
+
+    #[test]
+    fn los_archivos_van_a_descargas_salvo_que_se_pida_otra_ubicacion() {
+        let home = Some(std::path::PathBuf::from("/Users/ana"));
+        let base = Path::new("/Users/ana/Downloads");
+        let resolve = |p: &str| resolve_with(home.clone(), base, p);
+        assert_eq!(resolve("pagina.html").unwrap(), (base.to_path_buf(), "pagina.html".into()));
+        assert_eq!(resolve("juegos/a.html").unwrap().1, Path::new("juegos/a.html"));
+        assert_eq!(resolve("/Users/ana/Documents/nota.txt").unwrap(), ("/Users/ana".into(), "Documents/nota.txt".into()));
+        assert_eq!(resolve("~/Escritorio/x.md").unwrap(), ("/Users/ana".into(), "Escritorio/x.md".into()));
+        for bad in ["/etc/passwd", "/Downloads/a.html", "/Users/ana/.ssh/id", "~/.zshrc", "/Users/ana/Library/x", "/Users/ana/Documents/.oculto/a"] {
+            assert!(resolve(bad).is_err(), "{bad}");
+        }
+        // Una ruta relativa que sale de la carpeta la rechaza `create_file`, no el resolvedor.
+        let root = std::env::temp_dir().join(format!("inexotty-guardar-{}", std::process::id()));
+        std::fs::create_dir_all(&root).unwrap();
+        assert!(create_file(&root, Path::new("../fuera.txt"), "x").is_err());
+        // Las carpetas que faltan se crean, sin seguir enlaces.
+        create_file(&root, Path::new("a/b/c.txt"), "hola").unwrap();
+        assert_eq!(std::fs::read_to_string(root.join("a/b/c.txt")).unwrap(), "hola");
+        assert!(create_file(&root, Path::new("a/b/c.txt"), "otra").is_err(), "no sobrescribe");
+        std::fs::remove_dir_all(root).unwrap();
+        assert!(system_prompt(base).contains("/Users/ana/Downloads"));
     }
 
     #[test]
