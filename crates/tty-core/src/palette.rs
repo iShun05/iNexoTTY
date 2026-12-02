@@ -29,6 +29,7 @@ pub enum Action {
     NewGemini,
     NewOpenCode,
     NewOllama,
+    ExtractContext,
     RenameTab,
     MoveTabLeft,
     MoveTabRight,
@@ -36,7 +37,7 @@ pub enum Action {
 }
 
 /// Orden, nombre visible y atajo de macOS.
-pub const ACTIONS: [(Action, &str, &str); 31] = [
+pub const ACTIONS: [(Action, &str, &str); 32] = [
     (Action::NewTab, "Nueva pestaña", "⌘T"),
     (Action::SplitRight, "Dividir a la derecha", "⌘D"),
     (Action::SplitDown, "Dividir abajo", "⇧⌘D"),
@@ -64,6 +65,7 @@ pub const ACTIONS: [(Action, &str, &str); 31] = [
     (Action::NewGemini, "Nueva sesión de Gemini", ""),
     (Action::NewOpenCode, "Nueva sesión de opencode", ""),
     (Action::NewOllama, "Nueva sesión de Ollama (modelo local)", ""),
+    (Action::ExtractContext, "Extraer el contexto del panel (copiar y guardar)", ""),
     (Action::RenameTab, "Renombrar pestaña", ""),
     (Action::MoveTabLeft, "Mover pestaña a la izquierda", ""),
     (Action::MoveTabRight, "Mover pestaña a la derecha", ""),

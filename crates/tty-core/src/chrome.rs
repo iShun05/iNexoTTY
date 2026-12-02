@@ -143,13 +143,13 @@ impl Layout {
                     Row::Session(entry) => {
                         let actions = matches!(rows.peek(), Some(Row::Control(SideAction::SessionMenu(pane), _)) if *pane == entry.pane);
                         let (button, gap) = (px(26.0), px(2.0));
-                        let reserved = if actions { 2.0 * button + gap + px(4.0) } else { 0.0 };
+                        let reserved = if actions { 3.0 * button + 2.0 * gap + px(4.0) } else { 0.0 };
                         push(Kind::Session(entry.clone()), Rect { x, y, w: inner - reserved, h: px(42.0) });
                         if actions {
                             // Ajustes y cierre comparten la fila de la sesión, alineados a la derecha.
-                            let mut at = x + inner - 2.0 * button - gap;
-                            for _ in 0..2 {
-                                let wanted = |row: &&Row| matches!(row, Row::Control(SideAction::SessionMenu(p) | SideAction::CloseSession(p), _) if *p == entry.pane);
+                            let mut at = x + inner - 3.0 * button - 2.0 * gap;
+                            for _ in 0..3 {
+                                let wanted = |row: &&Row| matches!(row, Row::Control(SideAction::SessionMenu(p) | SideAction::ExtractContext(p) | SideAction::CloseSession(p), _) if *p == entry.pane);
                                 if rows.peek().is_some_and(wanted)
                                     && let Some(Row::Control(action, name)) = rows.next()
                                 {
@@ -312,15 +312,17 @@ mod tests {
         let rows = [
             session(7),
             Row::Control(SideAction::SessionMenu(7), "⋯".into()),
+            Row::Control(SideAction::ExtractContext(7), "⧉".into()),
             Row::Control(SideAction::CloseSession(7), "×".into()),
             session(8),
             Row::Control(SideAction::SessionMenu(8), "⋯".into()),
+            Row::Control(SideAction::ExtractContext(8), "⧉".into()),
             Row::Control(SideAction::CloseSession(8), "×".into()),
         ];
         let layout = layout(1000.0, 1.0, 1, &rows);
-        assert_eq!(layout.items.len(), 6);
-        for (trio, pane) in layout.items.as_chunks::<3>().0.iter().zip([7, 8]) {
-            let expected = [Hit::Session(pane), Hit::Control(SideAction::SessionMenu(pane)), Hit::Control(SideAction::CloseSession(pane))];
+        assert_eq!(layout.items.len(), 8);
+        for (trio, pane) in layout.items.as_chunks::<4>().0.iter().zip([7, 8]) {
+            let expected = [Hit::Session(pane), Hit::Control(SideAction::SessionMenu(pane)), Hit::Control(SideAction::ExtractContext(pane)), Hit::Control(SideAction::CloseSession(pane))];
             for (item, hit) in trio.iter().zip(expected) {
                 let (x, y) = center(item.rect);
                 assert_eq!(layout.hit(x, y), hit);
@@ -328,11 +330,13 @@ mod tests {
             // Los tres comparten fila, de izquierda a derecha y sin tocarse.
             assert!(trio[0].rect.x + trio[0].rect.w <= trio[1].rect.x);
             assert!(trio[1].rect.x + trio[1].rect.w <= trio[2].rect.x);
+            assert!(trio[2].rect.x + trio[2].rect.w <= trio[3].rect.x);
             assert!(trio.iter().all(|i| i.rect.y + i.rect.h <= trio[0].rect.y + trio[0].rect.h));
-            // Nada se sale de la barra.
-            assert!(trio[2].rect.x + trio[2].rect.w <= 248.0);
+            // Nada se sale de la barra y el título conserva sitio.
+            assert!(trio[3].rect.x + trio[3].rect.w <= 248.0);
+            assert!(trio[0].rect.w >= 130.0, "el título no se queda sin espacio");
         }
-        assert!(layout.items[3].rect.y >= layout.items[0].rect.y + layout.items[0].rect.h, "dos sesiones no se solapan");
+        assert!(layout.items[4].rect.y >= layout.items[0].rect.y + layout.items[0].rect.h, "dos sesiones no se solapan");
     }
 
     #[test]

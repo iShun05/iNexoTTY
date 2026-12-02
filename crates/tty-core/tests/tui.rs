@@ -185,6 +185,18 @@ fn una_avalancha_publica_a_ritmo_de_pantalla() {
 }
 
 #[test]
+fn extraer_todo_el_texto_del_panel_incluido_el_historial() {
+    // Más líneas que filas: las primeras ya están en el historial, y una línea larga se parte por el ancho.
+    let mut t = Terminal::run("i=0; while [ $i -lt 120 ]; do echo linea-$i; i=$((i+1)); done; echo $(printf 'x%.0s' $(seq 1 200)); echo fin; read x; sleep 30");
+    t.see("fin");
+    let text = t.session.text().expect("la sesión contesta");
+    assert!(text.starts_with("linea-0\nlinea-1\n"), "empieza por el principio del historial: {:?}", &text[..40.min(text.len())]);
+    assert!(text.contains("linea-119\n"));
+    assert!(text.contains(&"x".repeat(200)), "la línea partida por el ancho vuelve a unirse");
+    assert!(text.ends_with("fin"), "sin líneas vacías al final");
+}
+
+#[test]
 fn directorio_y_programa_en_primer_plano() {
     let mut t = Terminal::run("printf '\\033]7;file://h/usr/share\\007'; echo listo; read x; sleep 30");
     t.see("listo");

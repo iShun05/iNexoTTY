@@ -135,6 +135,7 @@ enum MenuAction {
     Approvals,
     FreeRam,
     Rename,
+    Extract,
     Usage,
     Close,
 }
@@ -776,7 +777,10 @@ impl App {
                 return;
             }
         }
-        let _ = std::fs::remove_file(path);
+        // Los ajustes y la conversación de un chat solo valen mientras está abierto.
+        for file in [path.to_path_buf(), tty_assistant::settings_path(path), path.with_extension("transcript.md")] {
+            let _ = std::fs::remove_file(file);
+        }
     }
 
     /// Lee en segundo plano los tokens recientes de los registros de los agentes.
@@ -1273,6 +1277,7 @@ impl App {
             let extra = match &row {
                 SideRow::Session(entry) => vec![
                     SideRow::Control(SideAction::SessionMenu(entry.pane), "⋯".into()),
+                    SideRow::Control(SideAction::ExtractContext(entry.pane), "⧉".into()),
                     SideRow::Control(SideAction::CloseSession(entry.pane), "×".into()),
                 ],
                 _ => Vec::new(),
@@ -1413,6 +1418,7 @@ impl App {
             items.push(item(MenuAction::FreeRam, "Liberar la RAM de los modelos", String::new(), None, false));
         }
         items.push(item(MenuAction::Rename, "Renombrar la pestaña", String::new(), None, false));
+        items.push(item(MenuAction::Extract, "Extraer el contexto (copiar y guardar)", String::new(), None, false));
         items.push(item(MenuAction::Usage, "Ver el consumo", String::new(), None, false));
         items.push(item(MenuAction::Close, "Cerrar la terminal", String::new(), None, true));
         items
@@ -1447,6 +1453,57 @@ impl App {
             }
             pane.chat = Some(settings);
         }
+    }
+
+    /// Copia al portapapeles y guarda en Descargas todo lo hablado y los resultados de un panel:
+    /// la conversación limpia si es un chat de Ollama, y el texto completo de la terminal si no.
+    fn extract_context(&mut self, id: PaneId) {
+        let Some(pane) = self.panes.get(&id) else { return };
+        let title = Self::title_of(pane);
+        let chat = pane
+            .counters
+            .as_deref()
+            .map(|c| c.with_extension("transcript.md"))
+            .and_then(|path| std::fs::read_to_string(path).ok())
+            .filter(|text| text.contains("## Tú"));
+        let (mut text, from_chat) = match chat {
+            Some(text) => (text, true),
+            None => {
+                let screen = pane.session.text().unwrap_or_default();
+                let place = pane.status.cwd.as_ref().map_or_else(String::new, |p| format!(" en `{}`", p.display()));
+                (format!("# Contexto de «{title}»\n\nTexto de la terminal{place}.\n\n````text\n{screen}\n````\n"), false)
+            }
+        };
+        if !from_chat && text.lines().count() <= 6 {
+            self.notify("No hay nada que extraer todavía");
+            return;
+        }
+        // Si es enorme se conserva lo más reciente.
+        const MAX: usize = 400_000;
+        if text.chars().count() > MAX {
+            let tail: String = text.chars().rev().take(MAX).collect::<Vec<_>>().into_iter().rev().collect();
+            text = format!("(Se omite el principio por tamaño.)\n\n{tail}");
+        }
+        let stamp = std::process::Command::new("/bin/date")
+            .arg("+%Y-%m-%d_%H-%M-%S")
+            .output()
+            .ok()
+            .and_then(|o| String::from_utf8(o.stdout).ok())
+            .map(|s| s.trim().to_owned())
+            .filter(|s| !s.is_empty())
+            .unwrap_or_else(|| std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_secs().to_string());
+        let slug: String = title.chars().map(|c| if c.is_alphanumeric() { c } else { '-' }).collect::<String>().trim_matches('-').chars().take(40).collect();
+        let path = tty_assistant::default_dir().join(format!("contexto-{slug}-{stamp}.md"));
+        let saved = std::fs::OpenOptions::new().write(true).create_new(true).open(&path).and_then(|mut f| std::io::Write::write_all(&mut f, text.as_bytes()));
+        let copied = arboard::Clipboard::new().and_then(|mut c| c.set_text(text.clone())).is_ok();
+        let name = path.file_name().map_or_else(String::new, |n| n.to_string_lossy().into_owned());
+        let size = format!("{} líneas", text.lines().count());
+        self.notify(match (copied, saved.is_ok()) {
+            (true, true) => format!("Contexto copiado ({size}) y guardado en Descargas: {name}"),
+            (true, false) => format!("Contexto copiado ({size}); no se pudo guardar el archivo"),
+            (false, true) => format!("Contexto guardado en Descargas: {name}; no se pudo copiar"),
+            (false, false) => "No se pudo copiar ni guardar el contexto".to_owned(),
+        });
     }
 
     fn open_menu(&mut self, id: PaneId) {
@@ -1485,6 +1542,10 @@ impl App {
                 if let Some(index) = self.workspace.tabs.iter().position(|t| t.panes().contains(&id)) {
                     self.start_rename(index);
                 }
+            }
+            MenuAction::Extract => {
+                self.menu = None;
+                self.extract_context(id);
             }
             MenuAction::Usage => {
                 self.menu = None;
@@ -1575,6 +1636,7 @@ impl App {
             Hit::Launch(agent) => self.launch(agent),
             Hit::Control(SideAction::GlobalUsage) => self.show_usage(),
             Hit::Control(SideAction::SessionMenu(id)) => self.open_menu(id),
+            Hit::Control(SideAction::ExtractContext(id)) => self.extract_context(id),
             Hit::Control(SideAction::CloseSession(id)) => {
                 self.hover = None;
                 self.close_pane(event_loop, id);
@@ -1704,6 +1766,11 @@ impl App {
             Action::NewGemini => self.launch(Agent::Gemini),
             Action::NewOpenCode => self.launch(Agent::OpenCode),
             Action::NewOllama => self.launch_model(None),
+            Action::ExtractContext => {
+                if let Some(id) = self.workspace.focused() {
+                    self.extract_context(id);
+                }
+            }
             Action::ShowUsage => self.show_usage(),
             Action::RenameTab => self.start_rename(self.workspace.active),
             Action::MoveTabLeft | Action::MoveTabRight => {

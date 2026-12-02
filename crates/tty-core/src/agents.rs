@@ -192,6 +192,8 @@ pub enum SideAction {
     GlobalUsage,
     /// Ajustes de una terminal: modelo, internet, equipo, plugins, nombre, consumo y cierre.
     SessionMenu(PaneId),
+    /// Copia y guarda todo lo hablado y los resultados de la terminal.
+    ExtractContext(PaneId),
     /// Cierra la terminal desde la barra.
     CloseSession(PaneId),
     /// Descarga de memoria los modelos que Ollama tiene cargados.

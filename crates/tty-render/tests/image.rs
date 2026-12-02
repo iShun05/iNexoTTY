@@ -310,7 +310,11 @@ fn rows_with_actions(entries: &[Entry]) -> Vec<Row> {
         .into_iter()
         .flat_map(|row| {
             let extra = match &row {
-                Row::Session(e) => vec![Row::Control(SideAction::SessionMenu(e.pane), "⋯".into()), Row::Control(SideAction::CloseSession(e.pane), "×".into())],
+                Row::Session(e) => vec![
+                    Row::Control(SideAction::SessionMenu(e.pane), "⋯".into()),
+                    Row::Control(SideAction::ExtractContext(e.pane), "⧉".into()),
+                    Row::Control(SideAction::CloseSession(e.pane), "×".into()),
+                ],
                 _ => Vec::new(),
             };
             std::iter::once(row).chain(extra)

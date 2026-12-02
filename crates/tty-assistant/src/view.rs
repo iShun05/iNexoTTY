@@ -142,6 +142,7 @@ pub fn describe(name: &str, args: &Value) -> (String, String) {
         "read_web" => ("Leer una página".into(), text("url")),
         "open_browser" => ("Abrir en el navegador".into(), text("url")),
         "create_file" => ("Crear un archivo".into(), text("path")),
+        "trash_file" => ("Mover a la Papelera".into(), text("path")),
         "reveal_workspace_item" => ("Mostrar en Finder".into(), text("path")),
         "open_application" => ("Abrir una aplicación".into(), text("name")),
         _ => {

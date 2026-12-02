@@ -60,6 +60,7 @@ enum Request {
     ScrollToBottom,
     Busy(mpsc::Sender<bool>),
     Foreground(mpsc::Sender<Option<Vec<String>>>),
+    Text(mpsc::Sender<String>),
 }
 
 #[derive(Default)]
@@ -68,6 +69,20 @@ struct Shared {
     status: Status,
     /// Hay un aviso enviado que la interfaz aún no ha recogido.
     notified: bool,
+}
+
+/// Une las filas del historial: un salto de línea donde lo puso el programa y ninguno donde
+/// solo hubo ajuste por el ancho. Se quitan las líneas en blanco del final.
+pub fn join_history(lines: &[tty_vt::HistoryLine]) -> String {
+    let mut out = String::new();
+    for line in lines {
+        out.push_str(&line.text);
+        if !line.wrapped {
+            out.push('\n');
+        }
+    }
+    out.truncate(out.trim_end().len());
+    out
 }
 
 fn lock(shared: &Mutex<Shared>) -> MutexGuard<'_, Shared> {
@@ -167,6 +182,14 @@ impl Session {
         let (sender, receiver) = mpsc::channel();
         self.requests.send(Request::Foreground(sender)).ok()?;
         receiver.recv_timeout(Duration::from_millis(200)).ok()?
+    }
+
+    /// Todo el texto del panel, del historial a la pantalla, sin colores ni espacios finales.
+    /// Las filas partidas por el ancho se vuelven a unir. `None` si la sesión no contesta.
+    pub fn text(&self) -> Option<String> {
+        let (sender, receiver) = mpsc::channel();
+        self.requests.send(Request::Text(sender)).ok()?;
+        receiver.recv_timeout(Duration::from_secs(2)).ok()
     }
 
     pub fn input(&self, bytes: Vec<u8>) {
@@ -308,6 +331,9 @@ impl<W: Fn()> Worker<W> {
             Request::Foreground(reply) => {
                 let _ = reply.send(self.pty.foreground_argv());
             }
+            Request::Text(reply) => {
+                let _ = reply.send(join_history(&engine.history()));
+            }
         }
     }
 
@@ -418,6 +444,14 @@ impl<W: Fn()> Worker<W> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn el_texto_del_panel_une_filas_partidas_y_quita_el_final_vacio() {
+        let line = |text: &str, wrapped: bool| tty_vt::HistoryLine { text: text.into(), prompt: false, wrapped };
+        let lines = [line("$ ls", false), line("una frase muy larga que se partió", true), line("por el ancho", false), line("", false), line("", false)];
+        assert_eq!(super::join_history(&lines), "$ ls\nuna frase muy larga que se partiópor el ancho");
+        assert_eq!(super::join_history(&[]), "");
+    }
+
     use super::*;
 
     #[cfg(unix)]

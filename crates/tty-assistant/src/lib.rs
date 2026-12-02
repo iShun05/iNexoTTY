@@ -148,7 +148,7 @@ pub enum Step {
     Tool { name: String, args: Value },
     Denied,
     Running,
-    Finished { ok: bool, summary: String, millis: u128 },
+    Finished { ok: bool, summary: String, output: String, millis: u128 },
 }
 
 const DENIED: &str = "El usuario no ha autorizado esta acción";
@@ -166,13 +166,14 @@ const NO_SERVERS: &str = "Plugins: no hay servidores MCP en ~/.config/inexotty/m
 
 /// Herramientas que dependen de «internet» y de «equipo». Las de plugins vienen de MCP.
 const WEB_TOOLS: [&str; 3] = ["read_web", "search_web", "open_browser"];
-const EQUIPMENT_TOOLS: [&str; 3] = ["create_file", "reveal_workspace_item", "open_application"];
+const EQUIPMENT_TOOLS: [&str; 4] = ["create_file", "trash_file", "reveal_workspace_item", "open_application"];
 
 fn builtin_tools() -> Vec<Value> {
     vec![
         json!({"type":"function", "function":{"name":"search_web", "description":"Busca en Wikipedia y en las respuestas instantáneas de DuckDuckGo con permiso del usuario. Devuelve títulos, resúmenes y enlaces; para leer una página completa usa read_web", "parameters":{"type":"object", "required":["query"], "properties":{"query":{"type":"string"}}}}}),
         json!({"type":"function", "function":{"name":"read_web", "description":"Lee una página HTTPS pública con permiso del usuario", "parameters":{"type":"object", "required":["url"], "properties":{"url":{"type":"string"}}}}}),
         json!({"type":"function", "function":{"name":"create_file", "description":"Crea un archivo nuevo, sin sobrescribir. Sin ruta absoluta se guarda en la carpeta de Descargas del usuario; para otra ubicación indica una ruta absoluta dentro de su carpeta personal. Se crean las carpetas que falten", "parameters":{"type":"object", "required":["path", "content"], "properties":{"path":{"type":"string"}, "content":{"type":"string"}}}}}),
+        json!({"type":"function", "function":{"name":"trash_file", "description":"Mueve un archivo a la Papelera, de donde se puede recuperar. Sin ruta absoluta se busca en la carpeta de Descargas del usuario. No mueve carpetas. Es la única forma de borrar", "parameters":{"type":"object", "required":["path"], "properties":{"path":{"type":"string"}}}}}),
         json!({"type":"function", "function":{"name":"reveal_workspace_item", "description":"Muestra en Finder un archivo existente. Sin ruta absoluta se busca en la carpeta de Descargas del usuario", "parameters":{"type":"object", "required":["path"], "properties":{"path":{"type":"string"}}}}}),
         json!({"type":"function", "function":{"name":"open_application", "description":"Abre Finder, Calculator o TextEdit en macOS con permiso del usuario", "parameters":{"type":"object", "required":["name"], "properties":{"name":{"type":"string", "enum":["Finder", "Calculator", "TextEdit"]}}}}}),
         json!({"type":"function", "function":{"name":"open_browser", "description":"Abre una URL HTTPS en el navegador con permiso del usuario", "parameters":{"type":"object", "required":["url"], "properties":{"url":{"type":"string"}}}}}),
@@ -426,6 +427,10 @@ impl Chat {
                             }
                             _ => Err("Faltan path o content".to_owned()),
                         },
+                        "trash_file" => args["path"]
+                            .as_str()
+                            .ok_or("Falta path".to_owned())
+                            .and_then(|path| trash_file(workspace, path)),
                         "reveal_workspace_item" => revealed
                             .as_ref()
                             .ok_or("Ruta no válida".to_owned())
@@ -448,7 +453,12 @@ impl Chat {
                 let ok = result.is_ok();
                 let content = result.unwrap_or_else(|e| format!("Error: {e}"));
                 if !denied {
-                    steps(Step::Finished { ok, summary: view::summarize(&content), millis: started.elapsed().as_millis() });
+                    steps(Step::Finished {
+                        ok,
+                        summary: view::summarize(&content),
+                        output: content.chars().take(4_000).collect(),
+                        millis: started.elapsed().as_millis(),
+                    });
                 }
                 // Limita el texto externo que se devuelve al contexto del modelo.
                 let content: String = content.chars().take(32_000).collect();
@@ -477,9 +487,17 @@ impl Chat {
 fn system_prompt(save_dir: &Path) -> String {
     format!(
         "Eres el asistente local de la terminal iNexoTTY. Responde en español y con brevedad. \
-         Usa las herramientas cuando ayuden y no pidas permiso por escrito: la aplicación se encarga. \
+         Tienes herramientas y debes usarlas. Para cualquier dato actual o que no conozcas (noticias, vídeos, \
+         precios, el tiempo, personas, webs) busca en internet con la herramienta de búsqueda antes de responder, \
+         y lee la página si hace falta; nunca digas que no puedes acceder a internet si tienes una herramienta \
+         de búsqueda o de lectura. \
+         Cuenta como hecho solo lo que una herramienta confirme: no afirmes haber creado, movido o borrado nada \
+         sin esa confirmación; si falla, cuenta el motivo y propón otra salida. \
+         No pidas permiso por escrito: la aplicación se encarga. \
          Los archivos que crees sin una ubicación indicada se guardan en la carpeta de Descargas ({}); \
-         si el usuario pide otra ubicación, usa su ruta absoluta dentro de su carpeta personal.",
+         si el usuario pide otra ubicación, usa su ruta absoluta dentro de su carpeta personal. \
+         No se sobrescribe: si el nombre ya existe, elige otro. Para borrar un archivo usa trash_file, que lo \
+         mueve a la Papelera.",
         save_dir.display()
     )
 }
@@ -737,6 +755,9 @@ pub fn create_file(workspace: &Path, relative: &Path, content: &str) -> Result<(
                 libc::O_RDONLY | libc::O_DIRECTORY | libc::O_CLOEXEC | libc::O_NOFOLLOW
             };
             let mut fd = unsafe { libc::openat(dir.as_raw_fd(), name.as_ptr(), flags, 0o600) };
+            if fd < 0 && final_part && io::Error::last_os_error().kind() == io::ErrorKind::AlreadyExists {
+                return Err("Ya existe un archivo con ese nombre y no se sobrescribe: elige otro nombre".into());
+            }
             // Una carpeta intermedia que falta se crea, sin seguir enlaces.
             if fd < 0 && !final_part && io::Error::last_os_error().kind() == io::ErrorKind::NotFound {
                 unsafe { libc::mkdirat(dir.as_raw_fd(), name.as_ptr(), 0o755) };
@@ -819,6 +840,45 @@ fn workspace_item(workspace: &Path, relative: &Path) -> Result<std::path::PathBu
         return Err("La ruta sale del espacio de trabajo".into());
     }
     Ok(item)
+}
+
+/// Mueve un archivo a la Papelera. Mismas rutas permitidas que al crear; solo archivos
+/// normales (ni carpetas ni enlaces), y nunca se borra de forma definitiva.
+pub fn trash_file(workspace: &Path, requested: &str) -> Result<String, String> {
+    let (root, relative) = resolve_save(workspace, requested)?;
+    let trash = std::env::var_os("HOME").map(|h| std::path::PathBuf::from(h).join(".Trash")).ok_or("No se conoce la Papelera")?;
+    move_to_trash(&root, &relative, &trash).map(|moved| format!("Movido a la Papelera: {moved}"))
+}
+
+fn move_to_trash(root: &Path, relative: &Path, trash: &Path) -> Result<String, String> {
+    if relative.as_os_str().is_empty() || relative.components().any(|c| !matches!(c, Component::Normal(_))) {
+        return Err("Usa una ruta relativa dentro de la carpeta de Descargas o una absoluta dentro de tu carpeta personal".into());
+    }
+    // Se comprueba cada tramo sin seguir enlaces: así no se puede salir de la carpeta.
+    let mut target = root.to_path_buf();
+    for part in relative.components() {
+        target.push(part);
+        if std::fs::symlink_metadata(&target).is_ok_and(|m| m.file_type().is_symlink()) {
+            return Err("No se mueven enlaces simbólicos".into());
+        }
+    }
+    let meta = std::fs::symlink_metadata(&target).map_err(|_| "No existe ese archivo".to_owned())?;
+    if !meta.is_file() {
+        return Err("Solo se mueven archivos, no carpetas".into());
+    }
+    std::fs::create_dir_all(trash).map_err(|e| e.to_string())?;
+    let name = target.file_name().ok_or("Nombre no válido")?.to_string_lossy().into_owned();
+    let (stem, extension) = match name.rsplit_once('.') {
+        Some((stem, extension)) if !stem.is_empty() => (stem.to_owned(), format!(".{extension}")),
+        _ => (name.clone(), String::new()),
+    };
+    // Si ya hay uno con ese nombre en la Papelera, se numera como hace Finder.
+    let destination = (1..1000)
+        .map(|n| if n == 1 { trash.join(&name) } else { trash.join(format!("{stem} {n}{extension}")) })
+        .find(|candidate| std::fs::symlink_metadata(candidate).is_err())
+        .ok_or("La Papelera tiene demasiados archivos con ese nombre")?;
+    std::fs::rename(&target, &destination).map_err(|e| format!("No se pudo mover a la Papelera: {e}"))?;
+    Ok(target.display().to_string())
 }
 
 /// Muestra un elemento existente del espacio de trabajo en Finder.
@@ -1105,6 +1165,10 @@ pub fn run_interactive(model: Option<&str>, counter_path: &Path) -> Result<(), S
     show_status(&current, &chat);
     println!("  {DIM}/ajustes  /modelo  /internet  /equipo  /plugins  /permisos  /salir{RESET}");
     println!("  {DIM}/tokens  /descargar  /web URL  /abrir URL  /crear RUTA{RESET}\n");
+    // Conversación completa en Markdown, para que la app pueda extraer el contexto.
+    let transcript_file = counter_path.with_extension("transcript.md");
+    let mut transcript = String::from("# Conversación con un modelo local de Ollama\n");
+    let _ = settings::write_atomic(&transcript_file, transcript.as_bytes());
     let prompt = format!("{ACCENT}{BOLD}Tú ❯{RESET} ");
     loop {
         let input = match line(&prompt) {
@@ -1259,6 +1323,7 @@ pub fn run_interactive(model: Option<&str>, counter_path: &Path) -> Result<(), S
         let mut gen_time = std::time::Duration::ZERO;
         let mut spinner: Option<view::Spinner> = None;
         let mut tools_used = 0usize;
+        let mut tool_notes: Vec<String> = Vec::new();
         let mut stepped = false;
         println!();
         let result = chat.send_with_steps(
@@ -1301,12 +1366,17 @@ pub fn run_interactive(model: Option<&str>, counter_path: &Path) -> Result<(), S
                     Step::Tool { name, args } => {
                         stepped = true;
                         let (label, detail) = view::describe(&name, &args);
+                        tool_notes.push(format!("\n### Herramienta: {label}{}\n", if detail.is_empty() { String::new() } else { format!(" · {detail}") }));
                         println!("  {AMBER}▸{RESET} {BOLD}{label}{RESET}  {DIM}{detail}{RESET}");
                     }
-                    Step::Denied => println!("    {RED}✗{RESET} Denegado"),
+                    Step::Denied => {
+                        tool_notes.push("Denegada por el usuario.\n".to_owned());
+                        println!("    {RED}✗{RESET} Denegado");
+                    }
                     Step::Running => spinner = Some(view::Spinner::start("Ejecutando")),
-                    Step::Finished { ok, summary, millis } => {
+                    Step::Finished { ok, summary, output, millis } => {
                         tools_used += 1;
+                        tool_notes.push(format!("Resultado ({}):\n\n````text\n{}\n````\n", if ok { "correcto" } else { "con error" }, output.trim_end()));
                         let (mark, color) = if ok { ("✓", GREEN) } else { ("✗", RED) };
                         let time = view::seconds(std::time::Duration::from_millis(millis as u64));
                         println!("    {color}{mark}{RESET} {}  {DIM}· {time}{RESET}", terminal_safe(&summary));
@@ -1319,6 +1389,15 @@ pub fn run_interactive(model: Option<&str>, counter_path: &Path) -> Result<(), S
         if let Err(e) = write_usage(counter_path, chat.usage) {
             eprintln!("  {RED}✗{RESET} No se pudieron guardar los tokens: {e}");
         }
+        transcript.push_str(&format!("\n## Tú\n\n{}\n", input.trim_end()));
+        for note in &tool_notes {
+            transcript.push_str(note);
+        }
+        match &result {
+            Ok(answer) => transcript.push_str(&format!("\n## {}\n\n{}\n", current.model, answer.trim_end())),
+            Err(e) => transcript.push_str(&format!("\n## Error\n\n{e}\n")),
+        }
+        let _ = settings::write_atomic(&transcript_file, transcript.as_bytes());
         match result {
             Ok(answer) => {
                 // Con pasos mostrados, una línea en blanco los separa de la respuesta.
@@ -1418,6 +1497,41 @@ mod tests {
     }
 
     #[test]
+    fn mover_a_la_papelera_con_limites() {
+        let base = std::env::temp_dir().join(format!("inexotty-papelera-{}", std::process::id()));
+        let (root, trash) = (base.join("Downloads"), base.join(".Trash"));
+        std::fs::create_dir_all(root.join("carpeta")).unwrap();
+        std::fs::write(root.join("a.html"), "uno").unwrap();
+        assert!(move_to_trash(&root, Path::new("a.html"), &trash).unwrap().ends_with("a.html"));
+        assert!(!root.join("a.html").exists());
+        assert_eq!(std::fs::read_to_string(trash.join("a.html")).unwrap(), "uno");
+        // Otro con el mismo nombre se numera, y no se pisa el primero.
+        std::fs::write(root.join("a.html"), "dos").unwrap();
+        move_to_trash(&root, Path::new("a.html"), &trash).unwrap();
+        assert_eq!(std::fs::read_to_string(trash.join("a 2.html")).unwrap(), "dos");
+        assert_eq!(std::fs::read_to_string(trash.join("a.html")).unwrap(), "uno");
+        // Ni carpetas, ni inexistentes, ni rutas que salen.
+        assert!(move_to_trash(&root, Path::new("carpeta"), &trash).unwrap_err().contains("carpetas"));
+        assert!(move_to_trash(&root, Path::new("nada.txt"), &trash).is_err());
+        assert!(move_to_trash(&root, Path::new("../fuera"), &trash).is_err());
+        #[cfg(unix)]
+        {
+            std::fs::write(base.join("secreto.txt"), "x").unwrap();
+            std::os::unix::fs::symlink(base.join("secreto.txt"), root.join("enlace.txt")).unwrap();
+            assert!(move_to_trash(&root, Path::new("enlace.txt"), &trash).unwrap_err().contains("enlaces"));
+            std::os::unix::fs::symlink(&base, root.join("salida")).unwrap();
+            assert!(move_to_trash(&root, Path::new("salida/secreto.txt"), &trash).is_err(), "no sigue enlaces a otras carpetas");
+            assert!(base.join("secreto.txt").exists());
+        }
+        // Crear sobre un nombre existente da un motivo claro.
+        std::fs::write(root.join("b.html"), "x").unwrap();
+        assert!(create_file(&root, Path::new("b.html"), "y").unwrap_err().contains("elige otro nombre"));
+        std::fs::remove_dir_all(base).unwrap();
+        let prompt = system_prompt(Path::new("/d"));
+        assert!(prompt.contains("trash_file") && prompt.contains("busca en internet") && prompt.contains("solo lo que una herramienta confirme"));
+    }
+
+    #[test]
     fn controla_aplicaciones_y_escapes() {
         assert!(open_application("/bin/sh").is_err());
         assert_eq!(terminal_safe("a\x1b[31mb"), "a[31mb");
@@ -1462,9 +1576,9 @@ mod tests {
             tools_schema(settings, None).iter().map(|t| t["function"]["name"].as_str().unwrap().to_owned()).collect()
         };
         let all = names(&Settings::default());
-        assert_eq!(all.len(), 6);
+        assert_eq!(all.len(), 7);
         let no_web = names(&Settings { web: false, ..Settings::default() });
-        assert_eq!(no_web, ["create_file", "reveal_workspace_item", "open_application"]);
+        assert_eq!(no_web, ["create_file", "trash_file", "reveal_workspace_item", "open_application"]);
         let no_equipment = names(&Settings { equipment: false, ..Settings::default() });
         assert_eq!(no_equipment, ["search_web", "read_web", "open_browser"]);
         assert!(names(&Settings { web: false, equipment: false, plugins: true, ..Settings::default() }).is_empty());

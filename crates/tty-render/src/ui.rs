@@ -206,7 +206,7 @@ impl GridRenderer {
             Kind::Control(action, text) => {
                 let over = hover.amount(Hit::Control(*action));
                 // Ajustes y cierre de una sesión son botones de icono; el resto, filas de texto.
-                let icon = matches!(action, SideAction::SessionMenu(_) | SideAction::CloseSession(_));
+                let icon = matches!(action, SideAction::SessionMenu(_) | SideAction::ExtractContext(_) | SideAction::CloseSession(_));
                 let primary = matches!(action, SideAction::GlobalUsage);
                 let base = if icon { 0.0 } else { 0.045 };
                 self.highlight(r, base, over, self.pt(6.0), layer);

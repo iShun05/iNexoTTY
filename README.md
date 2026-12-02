@@ -44,7 +44,7 @@ Cada terminal de chat tiene sus ajustes, independientes de las demás. Se cambia
 | Ajuste | Qué permite al modelo | Por defecto |
 |---|---|---|
 | Internet | buscar (Wikipedia y respuestas de DuckDuckGo), leer una página HTTPS pública y abrir el navegador | sí |
-| Equipo | crear un archivo nuevo (sin sobrescribir), mostrarlo en Finder y abrir Finder, Calculator o TextEdit | sí |
+| Equipo | crear un archivo nuevo (sin sobrescribir), mover un archivo a la Papelera (recuperable; es la única forma de borrar), mostrarlo en Finder y abrir Finder, Calculator o TextEdit | sí |
 | Plugins | usar las herramientas de tus servidores MCP | sí (si hay servidores configurados) |
 
 En el chat se ve cada paso: la herramienta que propone el modelo, el recuadro de permiso, el resultado con su tiempo y, al final de cada respuesta, el tiempo y los tokens. Las respuestas se muestran con su formato (negritas, listas, enlaces y código). `INEXOTTY_OLLAMA` permite usar otro puerto de este mismo equipo (por ejemplo `http://127.0.0.1:11435`); cualquier otra dirección se ignora.
@@ -52,6 +52,8 @@ En el chat se ve cada paso: la herramienta que propone el modelo, el recuadro de
 Con un ajuste apagado, esas herramientas ni se le ofrecen al modelo. `/ajustes` resume el estado.
 
 **Permisos.** Por defecto las acciones de las herramientas activas se aprueban solas y se muestran igualmente (`✓ Aprobado automáticamente`), sin pedir ningún código. El ajuste «Aprobar las acciones automáticamente» del menú ⋯, o `/permisos preguntar`, vuelve a pedir un código nuevo para cada una; `/permisos auto` lo quita otra vez. Los límites no cambian: nunca se sobrescribe un archivo, las páginas solo pueden ser HTTPS públicas y las apps, solo Finder, Calculator o TextEdit. Un texto malicioso en una página podría pedirle al modelo una de esas acciones: si lees páginas que no controlas, usa `/permisos preguntar`.
+
+**Extraer contexto.** Cada sesión de la barra tiene un botón **⧉** (también «Extraer el contexto» en su menú ⋯ y en la paleta) que copia al portapapeles y guarda en Descargas un Markdown con todo lo hablado y los resultados: en un chat de Ollama, la conversación limpia con lo que devolvió cada herramienta; en cualquier otra terminal, todo su texto, historial incluido. Sirve para pasar el contexto a otra IA.
 
 **Dónde guarda.** Lo que crea el modelo va a la carpeta **Descargas** si no pides otra ubicación. Con una ruta absoluta (o `~/…`) puede guardar en cualquier carpeta de tu carpeta personal, creando las que falten, salvo las ocultas (`.ssh`, `.config`…) y `Library`.
 
