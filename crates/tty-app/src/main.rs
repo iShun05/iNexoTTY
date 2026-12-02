@@ -18,9 +18,9 @@ const VERSION: &str = env!("CARGO_PKG_VERSION");
 fn main() -> Result<(), Box<dyn Error>> {
     let mut args = std::env::args_os().skip(1);
     if args.next().is_some_and(|arg| arg == "--local-chat") {
-        let model = args.next().and_then(|arg| arg.into_string().ok()).ok_or("falta el modelo")?;
         let counters = args.next().ok_or("falta la ruta de contadores")?;
-        return tty_assistant::run_interactive(&model, std::path::Path::new(&counters)).map_err(Into::into);
+        let model = args.next().and_then(|arg| arg.into_string().ok());
+        return tty_assistant::run_interactive(model.as_deref(), std::path::Path::new(&counters)).map_err(Into::into);
     }
     let started = Instant::now();
     if std::env::args().any(|a| a == "--version" || a == "-V") {

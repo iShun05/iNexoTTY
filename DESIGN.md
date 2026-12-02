@@ -50,3 +50,17 @@ Las sesiones y modelos conservan su acción contextual en la misma fila. El acen
 - [Barras laterales de Apple](https://developer.apple.com/design/human-interface-guidelines/sidebars) · jerarquía clara y acciones principales visibles.
 - [Barras de herramientas de Apple](https://developer.apple.com/design/human-interface-guidelines/toolbars) · controles agrupados y pestañas integradas en el marco.
 - [Márgenes de terminal de Ghostty](https://ghostty.org/docs/config/reference#window-padding-x) · separación entre celdas y borde medida en puntos.
+
+## Refinamiento de la v0.20
+
+Las sesiones llevan dos botones de icono (⋯ y ×) alineados a la derecha de su fila. El menú de ajustes es un panel flotante con interruptores (pista de 34×20 puntos, encendido en el acento). El consumo combina tarjetas con curva de barras finas (la última a pleno color), barras horizontales de 7 puntos y la lista exacta debajo.
+
+| Serie | Color |
+|---|---|
+| Acento (CPU) | verde del logo |
+| Azul (memoria) | `#7aa2f7` |
+| Ámbar (modelos, cuotas) | `#f2c265` |
+| Verde (tokens) | `#5fd7a0` |
+| Peligro (cerrar) | `#f07178` |
+
+Los iconos de uso privado (Nerd Font) se dibujan anclados a su celda para que el texto que les sigue conserve su columna.

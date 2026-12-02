@@ -72,8 +72,10 @@ pub(crate) fn mix(under: Rgb, over: Rgb, amount: f32) -> Rgb {
     Rgb(channel(under.0, over.0), channel(under.1, over.1), channel(under.2, over.2))
 }
 
-const AMBER: Rgb = Rgb(0xf2, 0xc2, 0x65);
-const GREEN: Rgb = Rgb(0x5f, 0xd7, 0xa0);
+pub(crate) const AMBER: Rgb = Rgb(0xf2, 0xc2, 0x65);
+pub(crate) const GREEN: Rgb = Rgb(0x5f, 0xd7, 0xa0);
+pub(crate) const BLUE: Rgb = Rgb(0x7a, 0xa2, 0xf7);
+pub(crate) const RED: Rgb = Rgb(0xf0, 0x71, 0x78);
 
 impl GridRenderer {
     pub(crate) fn tokens(&self) -> Tokens {
@@ -91,7 +93,7 @@ impl GridRenderer {
         }
     }
 
-    fn pt(&self, points: f32) -> f32 {
+    pub(crate) fn pt(&self, points: f32) -> f32 {
         (points * self.scale).round()
     }
 
@@ -203,12 +205,21 @@ impl GridRenderer {
             }
             Kind::Control(action, text) => {
                 let over = hover.amount(Hit::Control(*action));
-                let compact = matches!(action, SideAction::SessionUsage(_) | SideAction::UnloadModel(_));
-                let primary = matches!(action, SideAction::GlobalUsage | SideAction::LocalModel(_));
-                self.highlight(r, if compact || primary { 0.045 } else { 0.0 }, over, self.pt(6.0), layer);
-                let color = if matches!(action, SideAction::GlobalUsage) { t.accent } else if primary { t.text } else { t.secondary };
-                let label = self.ui_text(text, if compact { 10.5 } else { 12.0 }, primary, color, r.w - if compact { pad } else { 2.0 * pad });
-                layer.labels.push(if compact { Label::centered(label, r, clip) } else { Label::left(label, r.x + pad, r, clip) });
+                // Ajustes y cierre de una sesión son botones de icono; el resto, filas de texto.
+                let icon = matches!(action, SideAction::SessionMenu(_) | SideAction::CloseSession(_));
+                let primary = matches!(action, SideAction::GlobalUsage);
+                let base = if icon { 0.0 } else { 0.045 };
+                self.highlight(r, base, over, self.pt(6.0), layer);
+                let color = if matches!(action, SideAction::GlobalUsage) {
+                    t.accent
+                } else if icon {
+                    mix(t.faint, t.text, over)
+                } else {
+                    t.secondary
+                };
+                let size = if icon { 15.0 } else { 12.0 };
+                let label = self.ui_text(text, size, primary, color, r.w - if icon { 0.0 } else { 2.0 * pad });
+                layer.labels.push(if icon { Label::centered(label, r, clip) } else { Label::left(label, r.x + pad, r, clip) });
             }
             Kind::Launch(agent) => {
                 let over = hover.amount(Hit::Launch(*agent));
@@ -348,7 +359,7 @@ impl GridRenderer {
     }
 
     /// Panel flotante: sombra en capas hacia abajo y contorno casi invisible.
-    fn floating(&mut self, r: Rect, radius: f32, alpha: f32, layer: &mut Layer) {
+    pub(crate) fn floating(&mut self, r: Rect, radius: f32, alpha: f32, layer: &mut Layer) {
         let t = self.tokens();
         for (drop, spread, strength) in [(2.0, 5.0, 0.45), (8.0, 18.0, 0.40), (20.0, 44.0, 0.35)] {
             let shifted = Rect { y: r.y + self.pt(drop), ..r };

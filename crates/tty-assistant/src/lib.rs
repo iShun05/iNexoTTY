@@ -1,7 +1,12 @@
 //! Chat local con Ollama y acciones acotadas que requieren permiso individual.
 
+pub mod mcp;
+pub mod settings;
+
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
+pub use settings::{Settings, read_settings, settings_path, write_settings};
+
 use std::{
     io::{self, BufRead, Read, Write},
     net::{IpAddr, ToSocketAddrs},
@@ -112,25 +117,87 @@ pub struct Chat {
     model: String,
     messages: Vec<Value>,
     pub usage: TokenUsage,
+    settings: Settings,
+    servers: Option<mcp::Servers>,
 }
 
-fn tools_schema() -> Value {
-    json!([
-        {"type":"function", "function":{"name":"read_web", "description":"Lee una página HTTPS pública con permiso del usuario", "parameters":{"type":"object", "required":["url"], "properties":{"url":{"type":"string"}}}}},
-        {"type":"function", "function":{"name":"create_file", "description":"Crea un archivo nuevo en el directorio de trabajo con permiso del usuario", "parameters":{"type":"object", "required":["path", "content"], "properties":{"path":{"type":"string"}, "content":{"type":"string"}}}}},
-        {"type":"function", "function":{"name":"reveal_workspace_item", "description":"Muestra un archivo existente del espacio de trabajo en Finder con permiso del usuario", "parameters":{"type":"object", "required":["path"], "properties":{"path":{"type":"string"}}}}},
-        {"type":"function", "function":{"name":"open_application", "description":"Abre Finder, Calculator o TextEdit en macOS con permiso del usuario", "parameters":{"type":"object", "required":["name"], "properties":{"name":{"type":"string", "enum":["Finder", "Calculator", "TextEdit"]}}}}},
-        {"type":"function", "function":{"name":"open_browser", "description":"Abre una URL HTTPS en el navegador con permiso del usuario", "parameters":{"type":"object", "required":["url"], "properties":{"url":{"type":"string"}}}}}
-    ])
+/// Aviso de que no hay servidores MCP configurados; al arrancar el chat se calla.
+const NO_SERVERS: &str = "Plugins: no hay servidores MCP en ~/.config/inexotty/mcp.json";
+
+/// Herramientas que dependen de «internet» y de «equipo». Las de plugins vienen de MCP.
+const WEB_TOOLS: [&str; 3] = ["read_web", "search_web", "open_browser"];
+const EQUIPMENT_TOOLS: [&str; 3] = ["create_file", "reveal_workspace_item", "open_application"];
+
+fn builtin_tools() -> Vec<Value> {
+    vec![
+        json!({"type":"function", "function":{"name":"search_web", "description":"Busca en Wikipedia y en las respuestas instantáneas de DuckDuckGo con permiso del usuario. Devuelve títulos, resúmenes y enlaces; para leer una página completa usa read_web", "parameters":{"type":"object", "required":["query"], "properties":{"query":{"type":"string"}}}}}),
+        json!({"type":"function", "function":{"name":"read_web", "description":"Lee una página HTTPS pública con permiso del usuario", "parameters":{"type":"object", "required":["url"], "properties":{"url":{"type":"string"}}}}}),
+        json!({"type":"function", "function":{"name":"create_file", "description":"Crea un archivo nuevo en el directorio de trabajo con permiso del usuario", "parameters":{"type":"object", "required":["path", "content"], "properties":{"path":{"type":"string"}, "content":{"type":"string"}}}}}),
+        json!({"type":"function", "function":{"name":"reveal_workspace_item", "description":"Muestra un archivo existente del espacio de trabajo en Finder con permiso del usuario", "parameters":{"type":"object", "required":["path"], "properties":{"path":{"type":"string"}}}}}),
+        json!({"type":"function", "function":{"name":"open_application", "description":"Abre Finder, Calculator o TextEdit en macOS con permiso del usuario", "parameters":{"type":"object", "required":["name"], "properties":{"name":{"type":"string", "enum":["Finder", "Calculator", "TextEdit"]}}}}}),
+        json!({"type":"function", "function":{"name":"open_browser", "description":"Abre una URL HTTPS en el navegador con permiso del usuario", "parameters":{"type":"object", "required":["url"], "properties":{"url":{"type":"string"}}}}}),
+    ]
+}
+
+/// Solo las herramientas que los ajustes de esta terminal permiten.
+fn tools_schema(settings: &Settings, servers: Option<&mcp::Servers>) -> Vec<Value> {
+    let mut tools: Vec<Value> = builtin_tools()
+        .into_iter()
+        .filter(|tool| {
+            let name = tool["function"]["name"].as_str().unwrap_or("");
+            (settings.web && WEB_TOOLS.contains(&name)) || (settings.equipment && EQUIPMENT_TOOLS.contains(&name))
+        })
+        .collect();
+    if settings.plugins
+        && let Some(servers) = servers
+    {
+        tools.extend(servers.schemas());
+    }
+    tools
 }
 
 impl Chat {
     pub fn new(model: impl Into<String>) -> Self {
+        let model = model.into();
         Self {
-            model: model.into(),
+            settings: Settings { model: model.clone(), ..Settings::default() },
+            model,
             messages: Vec::new(),
             usage: TokenUsage::default(),
+            servers: None,
         }
+    }
+    pub fn settings(&self) -> &Settings {
+        &self.settings
+    }
+    /// Aplica unos ajustes nuevos. Devuelve avisos para mostrar al usuario (por ejemplo,
+    /// qué servidores MCP han arrancado). Los plugins solo arrancan al activarse.
+    pub fn apply(&mut self, settings: Settings) -> Vec<String> {
+        let mut notes = Vec::new();
+        if !settings.model.is_empty() {
+            self.model = settings.model.clone();
+        }
+        if settings.plugins && self.servers.is_none() {
+            match mcp::load_config() {
+                Err(error) => notes.push(format!("Plugins: {error}")),
+                Ok(configs) if configs.is_empty() => notes.push(NO_SERVERS.into()),
+                Ok(configs) => {
+                    let servers = mcp::Servers::start(configs);
+                    notes.push(format!("Plugins: {} herramientas disponibles", servers.tools.len()));
+                    notes.extend(servers.failures.iter().map(|f| format!("Plugins: no arrancó {f}")));
+                    self.servers = Some(servers);
+                }
+            }
+        } else if !settings.plugins {
+            // Al soltar los servidores se cierran sus procesos.
+            self.servers = None;
+        }
+        self.settings = Settings { model: self.model.clone(), ..settings };
+        notes
+    }
+    /// Nombres de las herramientas de plugins disponibles, para `/ajustes`.
+    pub fn plugin_tools(&self) -> Vec<String> {
+        self.servers.as_ref().map(|s| s.tools.iter().map(|t| t.qualified.clone()).collect()).unwrap_or_default()
     }
     pub fn models() -> Result<Vec<String>, String> {
         let response = api("/api/tags", None)?;
@@ -167,6 +234,18 @@ impl Chat {
         serde_json::from_value(response["models"].clone())
             .map_err(|e| format!("Lista de modelos cargados inválida: {e}"))
     }
+    /// Descarga de memoria todos los modelos cargados, sin borrar sus archivos.
+    /// Devuelve cuántos había cargados.
+    pub fn unload_all() -> Result<usize, String> {
+        let running = Self::running_models()?;
+        for model in &running {
+            api(
+                "/api/generate",
+                Some(&json!({"model": model.name, "keep_alive": 0, "stream": false})),
+            )?;
+        }
+        Ok(running.len())
+    }
     /// Cada propuesta se entrega a la función de confirmación con sus argumentos.
     pub fn send_with_consent<F>(
         &mut self,
@@ -183,12 +262,12 @@ impl Chat {
         let mut messages = self.messages.clone();
         messages.push(json!({"role":"user", "content":text}));
         for _ in 0..5 {
-            let response = api(
-                "/api/chat",
-                Some(
-                    &json!({"model": format!("{}:local", self.model), "messages": messages, "stream": false, "tools": tools_schema()}),
-                ),
-            )?;
+            let mut request = json!({"model": format!("{}:local", self.model), "messages": messages, "stream": false});
+            let tools = tools_schema(&self.settings, self.servers.as_ref());
+            if !tools.is_empty() {
+                request["tools"] = Value::Array(tools);
+            }
+            let response = api("/api/chat", Some(&request))?;
             self.usage.prompt = self
                 .usage
                 .prompt
@@ -226,19 +305,43 @@ impl Chat {
                 if let Some(item) = &revealed {
                     display_args["resolved_path"] = json!(item.to_string_lossy());
                 }
-                let result = if !matches!(
-                    name,
-                    "read_web"
-                        | "create_file"
-                        | "open_browser"
-                        | "open_application"
-                        | "reveal_workspace_item"
-                ) {
+                let builtin = WEB_TOOLS.contains(&name) || EQUIPMENT_TOOLS.contains(&name);
+                let allowed = (self.settings.web && WEB_TOOLS.contains(&name))
+                    || (self.settings.equipment && EQUIPMENT_TOOLS.contains(&name));
+                let plugin = if builtin || !self.settings.plugins {
+                    None
+                } else {
+                    self.servers.as_ref().and_then(|s| s.find(name))
+                };
+                if let (Some(index), Some(servers)) = (plugin, self.servers.as_ref())
+                    && let Some(server) = servers.server_name(index)
+                {
+                    // El permiso se pide viendo de qué servidor viene la herramienta.
+                    let mut shown = json!({"server": server});
+                    shown["arguments"] = args.clone();
+                    display_args = shown;
+                }
+                let result = if let Some(index) = plugin {
+                    if !approve(name, &display_args) {
+                        Err("El usuario no ha autorizado esta acción".to_owned())
+                    } else {
+                        match self.servers.as_mut() {
+                            Some(servers) => servers.call(index, args),
+                            None => Err("Los plugins están desactivados".to_owned()),
+                        }
+                    }
+                } else if !builtin {
                     Err("Herramienta desconocida".to_owned())
+                } else if !allowed {
+                    Err("El usuario ha desactivado esta herramienta".to_owned())
                 } else if !approve(name, &display_args) {
                     Err("El usuario no ha autorizado esta acción".to_owned())
                 } else {
                     match name {
+                        "search_web" => args["query"]
+                            .as_str()
+                            .ok_or("Falta query".to_owned())
+                            .and_then(search_web),
                         "read_web" => args["url"]
                             .as_str()
                             .ok_or("Falta url".to_owned())
@@ -289,6 +392,89 @@ impl Chat {
             ),
         )?;
         Ok(())
+    }
+}
+
+/// Quita etiquetas HTML y entidades básicas de un fragmento de resultado.
+fn strip_tags(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut inside = false;
+    for c in text.chars() {
+        match c {
+            '<' => inside = true,
+            '>' if inside => inside = false,
+            _ if !inside => out.push(c),
+            _ => {}
+        }
+    }
+    out.replace("&quot;", "\"")
+        .replace("&#039;", "'")
+        .replace("&amp;", "&")
+        .replace("&lt;", "<")
+        .replace("&gt;", ">")
+}
+
+fn fetch_fixed(url: &str) -> Result<String, String> {
+    let agent = concat!("iNexoTTY/", env!("CARGO_PKG_VERSION"), " (asistente local)");
+    curl(&["--max-time", "10", "--proto", "=https", "--user-agent", agent, "--", url], None)
+}
+
+/// Busca en Wikipedia (en español y, si no hay resultados, en inglés) y en las respuestas
+/// instantáneas de DuckDuckGo. Los destinos son fijos y por HTTPS: el modelo solo elige el
+/// texto de la consulta. Para una búsqueda web completa se activa un plugin MCP de búsqueda.
+pub fn search_web(query: &str) -> Result<String, String> {
+    let query = query.trim();
+    if query.is_empty() || query.chars().count() > 200 || query.chars().any(char::is_control) {
+        return Err("Consulta no válida".into());
+    }
+    let encoded: String = url::form_urlencoded::byte_serialize(query.as_bytes()).collect();
+    let mut out = String::new();
+    for lang in ["es", "en"] {
+        let url = format!(
+            "https://{lang}.wikipedia.org/w/api.php?action=query&list=search&srsearch={encoded}&srlimit=5&format=json&utf8=1"
+        );
+        let Ok(body) = fetch_fixed(&url) else { continue };
+        let Ok(json) = serde_json::from_str::<Value>(&body) else { continue };
+        let hits = json["query"]["search"].as_array().cloned().unwrap_or_default();
+        if hits.is_empty() {
+            continue;
+        }
+        out.push_str(&format!("Wikipedia ({lang}):\n"));
+        for hit in hits.iter().take(5) {
+            let title = hit["title"].as_str().unwrap_or("");
+            let page: String =
+                url::form_urlencoded::byte_serialize(title.replace(' ', "_").as_bytes()).collect();
+            out.push_str(&format!(
+                "- {title}: {} (https://{lang}.wikipedia.org/wiki/{page})\n",
+                strip_tags(hit["snippet"].as_str().unwrap_or(""))
+            ));
+        }
+        break;
+    }
+    let instant = format!(
+        "https://api.duckduckgo.com/?q={encoded}&format=json&no_html=1&skip_disambig=1"
+    );
+    if let Ok(body) = fetch_fixed(&instant)
+        && let Ok(json) = serde_json::from_str::<Value>(&body)
+    {
+        let mut lines = String::new();
+        if let Some(text) = json["AbstractText"].as_str().filter(|t| !t.is_empty()) {
+            lines.push_str(&format!("- {text} ({})\n", json["AbstractURL"].as_str().unwrap_or("")));
+        }
+        for topic in json["RelatedTopics"].as_array().into_iter().flatten().take(3) {
+            if let (Some(text), Some(link)) = (topic["Text"].as_str(), topic["FirstURL"].as_str()) {
+                lines.push_str(&format!("- {text} ({link})\n"));
+            }
+        }
+        if !lines.is_empty() {
+            out.push_str("DuckDuckGo:\n");
+            out.push_str(&lines);
+        }
+    }
+    if out.is_empty() {
+        Err("Sin resultados. Para una búsqueda web completa activa un plugin MCP de búsqueda.".into())
+    } else {
+        Ok(out)
     }
 }
 
@@ -563,67 +749,155 @@ fn consent(action: &str) -> bool {
 
 /// Actualiza los contadores sin que el lector observe JSON parcial.
 pub fn write_usage(path: &Path, usage: TokenUsage) -> Result<(), String> {
-    use std::fs::OpenOptions;
-    let name = path
-        .file_name()
-        .ok_or("Falta el nombre del contador")?
-        .to_string_lossy();
-    let bytes = serde_json::to_vec(&usage).map_err(|e| e.to_string())?;
-    for _ in 0..100 {
-        let mut random = [0u8; 16];
-        std::fs::File::open("/dev/urandom")
-            .and_then(|mut f| f.read_exact(&mut random))
-            .map_err(|e| e.to_string())?;
-        let nonce: String = random.iter().map(|b| format!("{b:02x}")).collect();
-        let temporary = path.with_file_name(format!(".{name}.{nonce}.tmp"));
-        let mut file = match OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(&temporary)
-        {
-            Ok(file) => file,
-            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => continue,
-            Err(e) => return Err(e.to_string()),
-        };
-        let result = file
-            .write_all(&bytes)
-            .and_then(|_| std::fs::rename(&temporary, path));
-        if result.is_err() {
-            let _ = std::fs::remove_file(&temporary);
-        }
-        return result.map_err(|e| e.to_string());
+    settings::write_atomic(path, &serde_json::to_vec(&usage).map_err(|e| e.to_string())?)
+}
+
+/// «on», «sí»… activan; «off», «no»… apagan; sin argumento se invierte.
+fn parse_toggle(argument: &str, current: bool) -> Option<bool> {
+    match argument.trim().to_lowercase().as_str() {
+        "" => Some(!current),
+        "on" | "si" | "sí" | "1" | "activar" => Some(true),
+        "off" | "no" | "0" | "desactivar" => Some(false),
+        _ => None,
     }
-    Err("No se pudo reservar el archivo temporal de contadores".into())
+}
+
+/// Lista los modelos y pide un número. Con un solo modelo no pregunta.
+fn pick_model(models: &[String]) -> Result<String, String> {
+    if let [only] = models {
+        return Ok(only.clone());
+    }
+    println!("Modelos locales instalados:");
+    for (index, name) in models.iter().enumerate() {
+        println!("  {}) {}", index + 1, terminal_safe(name));
+    }
+    loop {
+        let input = line("Elige un modelo (número): ").map_err(|e| e.to_string())?;
+        match input.trim().parse::<usize>() {
+            Ok(n) if (1..=models.len()).contains(&n) => return Ok(models[n - 1].clone()),
+            _ => println!("Escribe un número entre 1 y {}.", models.len()),
+        }
+    }
+}
+
+fn save_settings(path: &Path, settings: &Settings) {
+    if let Err(error) = write_settings(path, settings) {
+        eprintln!("No se pudieron guardar los ajustes: {error}");
+    }
 }
 
 /// Interfaz de terminal. Solo usa modelos ya instalados; cada acción pide permiso.
-pub fn run_interactive(model: &str, counter_path: &Path) -> Result<(), String> {
-    let models = Chat::models()?;
+/// Sin `model`, se usa el último elegido en esta terminal o se pregunta si hay varios.
+pub fn run_interactive(model: Option<&str>, counter_path: &Path) -> Result<(), String> {
+    let mut models = Chat::models()?;
     if models.is_empty() {
         return Err(
             "No hay modelos locales en Ollama. Instala uno antes de iniciar el chat".into(),
         );
     }
-    if !models.iter().any(|name| name == model) {
-        return Err("El modelo no está instalado".into());
+    let settings_file = settings_path(counter_path);
+    let saved = read_settings(&settings_file).unwrap_or_default();
+    let chosen = match model.filter(|m| !m.is_empty()) {
+        Some(requested) if models.iter().any(|name| name == requested) => requested.to_owned(),
+        Some(_) => return Err("El modelo no está instalado".into()),
+        None if models.contains(&saved.model) => saved.model.clone(),
+        None => pick_model(&models)?,
+    };
+    let mut chat = Chat::new(chosen.clone());
+    let mut current = Settings { model: chosen, ..saved };
+    if current.plugins && mcp::load_config().is_ok_and(|c| !c.is_empty()) {
+        println!("Arrancando los plugins MCP…");
     }
-    let mut chat = Chat::new(model);
+    for note in chat.apply(current.clone()) {
+        // Sin servidores configurados, el arranque no avisa: no hay nada que activar.
+        if note != NO_SERVERS {
+            println!("{}", terminal_safe(&note));
+        }
+    }
+    current = chat.settings().clone();
+    save_settings(&settings_file, &current);
     write_usage(counter_path, chat.usage)?;
-    println!("Escribe tu mensaje. /tokens, /descargar, /web URL, /abrir URL, /crear RUTA, /salir");
+    println!("{}", terminal_safe(&current.summary()));
+    println!(
+        "Escribe tu mensaje. /ajustes, /modelo, /internet, /equipo, /plugins, /tokens, /descargar, /web URL, /abrir URL, /crear RUTA, /salir"
+    );
     loop {
         let input = match line("Tú: ") {
             Ok(input) => input,
             Err(error) if error.kind() == io::ErrorKind::UnexpectedEof => break,
             Err(error) => return Err(error.to_string()),
         };
-        if input == "/salir" {
+        // Ajustes cambiados desde la barra lateral mientras se esperaba el mensaje.
+        if let Some(mut outside) = read_settings(&settings_file)
+            && outside != current
+        {
+            if !models.contains(&outside.model) {
+                outside.model = current.model.clone();
+            }
+            for note in chat.apply(outside) {
+                println!("{}", terminal_safe(&note));
+            }
+            current = chat.settings().clone();
+            save_settings(&settings_file, &current);
+            println!("Ajustes actualizados desde la barra: {}", terminal_safe(&current.summary()));
+        }
+        let (command, argument) = input.split_once(' ').unwrap_or((input.as_str(), ""));
+        if command == "/salir" {
             break;
         }
-        if input == "/tokens" {
+        if command == "/tokens" {
             println!(
                 "Tokens procesados: {} · generados: {}",
                 chat.usage.prompt, chat.usage.generated
             );
+            continue;
+        }
+        if command == "/ajustes" {
+            println!("{}", terminal_safe(&current.summary()));
+            let tools = chat.plugin_tools();
+            if !tools.is_empty() {
+                println!("Herramientas de plugins: {}", terminal_safe(&tools.join(", ")));
+            }
+            continue;
+        }
+        if command == "/modelo" {
+            if let Ok(fresh) = Chat::models()
+                && !fresh.is_empty()
+            {
+                models = fresh;
+            }
+            let chosen = if models.len() == 1 {
+                println!("Solo hay un modelo instalado: {}", terminal_safe(&models[0]));
+                models[0].clone()
+            } else {
+                pick_model(&models)?
+            };
+            current.model = chosen;
+            chat.apply(current.clone());
+            current = chat.settings().clone();
+            save_settings(&settings_file, &current);
+            println!("{}", terminal_safe(&current.summary()));
+            continue;
+        }
+        if matches!(command, "/internet" | "/equipo" | "/plugins") {
+            let field = match command {
+                "/internet" => &mut current.web,
+                "/equipo" => &mut current.equipment,
+                _ => &mut current.plugins,
+            };
+            match parse_toggle(argument, *field) {
+                Some(on) => *field = on,
+                None => {
+                    println!("Usa {command} on, {command} off o solo {command} para invertirlo.");
+                    continue;
+                }
+            }
+            for note in chat.apply(current.clone()) {
+                println!("{}", terminal_safe(&note));
+            }
+            current = chat.settings().clone();
+            save_settings(&settings_file, &current);
+            println!("{}", terminal_safe(&current.summary()));
             continue;
         }
         if input == "/descargar" {
@@ -633,8 +907,11 @@ pub fn run_interactive(model: &str, counter_path: &Path) -> Result<(), String> {
             }
             continue;
         }
-        if let Some(url) = input.strip_prefix("/web ") {
-            if consent(&format!(
+        if command == "/web" && !argument.is_empty() {
+            let url = argument;
+            if !current.web {
+                println!("Internet está desactivado en esta terminal. Usa /internet on.");
+            } else if consent(&format!(
                 "leer {}",
                 url::Url::parse(url)
                     .map(|u| u.to_string())
@@ -647,18 +924,26 @@ pub fn run_interactive(model: &str, counter_path: &Path) -> Result<(), String> {
             }
             continue;
         }
-        if let Some(url) = input.strip_prefix("/abrir ") {
+        if command == "/abrir" && !argument.is_empty() {
+            let url = argument;
             let shown = url::Url::parse(url)
                 .map(|u| u.to_string())
                 .unwrap_or_else(|_| url.to_owned());
-            if consent(&format!("abrir {shown} en el navegador"))
+            if !current.web {
+                println!("Internet está desactivado en esta terminal. Usa /internet on.");
+            } else if consent(&format!("abrir {shown} en el navegador"))
                 && let Err(error) = open_browser(url)
             {
                 eprintln!("{}", terminal_safe(&error));
             }
             continue;
         }
-        if let Some(path) = input.strip_prefix("/crear ") {
+        if command == "/crear" && !argument.is_empty() {
+            let path = argument;
+            if !current.equipment {
+                println!("La manipulación del equipo está desactivada en esta terminal. Usa /equipo on.");
+                continue;
+            }
             let content = line("Contenido (una línea): ").map_err(|e| e.to_string())?;
             if consent(&format!(
                 "crear {}",
@@ -772,6 +1057,40 @@ mod tests {
     fn lee_web_publica() {
         let page = read_web("https://www.iana.org/").unwrap();
         assert!(page.contains("Internet Assigned Numbers Authority"));
+    }
+
+    #[test]
+    fn los_ajustes_deciden_que_herramientas_ve_el_modelo() {
+        let names = |settings: &Settings| -> Vec<String> {
+            tools_schema(settings, None).iter().map(|t| t["function"]["name"].as_str().unwrap().to_owned()).collect()
+        };
+        let all = names(&Settings::default());
+        assert_eq!(all.len(), 6);
+        let no_web = names(&Settings { web: false, ..Settings::default() });
+        assert_eq!(no_web, ["create_file", "reveal_workspace_item", "open_application"]);
+        let no_equipment = names(&Settings { equipment: false, ..Settings::default() });
+        assert_eq!(no_equipment, ["search_web", "read_web", "open_browser"]);
+        assert!(names(&Settings { web: false, equipment: false, plugins: true, ..Settings::default() }).is_empty());
+    }
+
+    #[test]
+    fn interruptores_y_resultados_de_busqueda() {
+        assert_eq!(parse_toggle("", true), Some(false));
+        assert_eq!(parse_toggle("", false), Some(true));
+        assert_eq!(parse_toggle(" ON ", false), Some(true));
+        assert_eq!(parse_toggle("no", true), Some(false));
+        assert_eq!(parse_toggle("quizá", true), None);
+        assert_eq!(strip_tags("un <span class=\"x\">dato</span> &amp; &quot;otro&quot;"), "un dato & \"otro\"");
+        assert!(search_web("").is_err());
+        assert!(search_web("a\nb").is_err());
+    }
+
+    #[test]
+    #[ignore = "requiere conexión HTTPS pública"]
+    fn busca_en_internet() {
+        let found = search_web("Rust lenguaje de programación").unwrap();
+        assert!(found.contains("Wikipedia"), "{found}");
+        println!("{found}");
     }
 
     #[test]

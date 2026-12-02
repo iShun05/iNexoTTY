@@ -15,10 +15,12 @@ pub enum Agent {
     Antigravity,
     Gemini,
     OpenCode,
+    /// Modelos locales de Ollama; se abren en una terminal de chat con el modelo elegible.
+    Ollama,
 }
 
 impl Agent {
-    pub const ALL: [Self; 5] = [Self::Claude, Self::Codex, Self::Antigravity, Self::Gemini, Self::OpenCode];
+    pub const ALL: [Self; 6] = [Self::Claude, Self::Codex, Self::Antigravity, Self::Gemini, Self::OpenCode, Self::Ollama];
 
     pub fn name(self) -> &'static str {
         match self {
@@ -27,6 +29,7 @@ impl Agent {
             Self::Antigravity => "Antigravity",
             Self::Gemini => "Gemini",
             Self::OpenCode => "opencode",
+            Self::Ollama => "Ollama",
         }
     }
 
@@ -38,6 +41,7 @@ impl Agent {
             Self::Antigravity => "agy",
             Self::Gemini => "gemini",
             Self::OpenCode => "opencode",
+            Self::Ollama => "ollama",
         }
     }
 
@@ -58,7 +62,8 @@ impl Agent {
             Self::Codex => 'X',
             Self::Antigravity => 'A',
             Self::Gemini => 'G',
-            Self::OpenCode => 'O',
+            Self::OpenCode => 'D',
+            Self::Ollama => 'O',
         }
     }
 
@@ -69,6 +74,7 @@ impl Agent {
             Self::Antigravity => (120, 200, 160),
             Self::Gemini => (180, 140, 240),
             Self::OpenCode => (200, 200, 200),
+            Self::Ollama => (240, 190, 110),
         }
     }
 
@@ -82,6 +88,10 @@ impl Agent {
         // Agentes en JavaScript: lo que identifica es el guion que se ejecuta.
         if matches!(name.as_str(), "node" | "bun" | "deno") {
             name = base(argv.iter().skip(1).find(|a| !a.starts_with('-'))?);
+        }
+        // `ollama serve` y los demás subcomandos no son una conversación: solo `ollama run`.
+        if name == "ollama" {
+            return argv.iter().skip(1).find(|a| !a.starts_with('-')).is_some_and(|a| a == "run").then_some(Self::Ollama);
         }
         Self::ALL
             .into_iter()
@@ -180,10 +190,12 @@ impl Filter {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SideAction {
     GlobalUsage,
-    SessionUsage(PaneId),
-    RefreshModels,
-    LocalModel(usize),
-    UnloadModel(usize),
+    /// Ajustes de una terminal: modelo, internet, equipo, plugins, nombre, consumo y cierre.
+    SessionMenu(PaneId),
+    /// Cierra la terminal desde la barra.
+    CloseSession(PaneId),
+    /// Descarga de memoria los modelos que Ollama tiene cargados.
+    UnloadModels,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -266,6 +278,13 @@ mod tests {
         assert_eq!(found(&["agy"]), Some(Agent::Antigravity));
         assert_eq!(found(&["node", "--no-warnings", "/opt/homebrew/bin/gemini"]), Some(Agent::Gemini));
         assert_eq!(found(&["bun", "/x/opencode.js"]), Some(Agent::OpenCode));
+        assert_eq!(found(&["ollama", "run", "qwen3"]), Some(Agent::Ollama));
+        assert_eq!(found(&["/usr/local/bin/ollama", "run"]), Some(Agent::Ollama));
+        assert_eq!(found(&["ollama", "serve"]), None);
+        assert_eq!(found(&["ollama"]), None);
+        let letters: Vec<char> = Agent::ALL.iter().map(|a| a.monogram()).collect();
+        assert_eq!(Agent::Ollama.monogram(), 'O');
+        assert!(letters.iter().enumerate().all(|(i, c)| !letters[..i].contains(c)), "cada agente tiene su letra");
         assert_eq!(found(&["node", "servidor.js"]), None);
         assert_eq!(found(&["vim", "claude"]), None);
         assert_eq!(found(&["node"]), None);

@@ -4,6 +4,7 @@
 //! reutiliza aunque se desplace. La interfaz está en `ui`.
 
 mod glyphs;
+mod panels;
 mod shapes;
 mod ui;
 
@@ -23,6 +24,7 @@ use tty_core::{
 };
 use tty_vt::{Cell, Color, Frame, Row};
 
+pub use panels::{Bar, Chart, Dashboard, MenuRow, MenuView, Tone, UsageView, menu_geometry};
 pub use ui::{Hover, Palette, SideView, TabLabel};
 pub use glyphon::FontSystem as Fonts;
 
@@ -85,6 +87,10 @@ pub struct Scene<'a> {
     pub hover: Hover,
     pub sidebar: SideView<'a>,
     pub palette: Option<Palette<'a>>,
+    /// Panel de consumo con gráficos; sustituye a la paleta mientras está abierto.
+    pub usage: Option<UsageView<'a>>,
+    /// Ajustes de una terminal.
+    pub menu: Option<MenuView<'a>>,
     /// Velo sobre el contenido al cambiar de pestaña (1 opaco, 0 nada).
     pub fade: f32,
 }
@@ -154,6 +160,12 @@ fn is_han(text: &str) -> bool {
 
 /// Fuentes de macOS con símbolos en blanco y negro.
 const SYMBOL_FONTS: [&str; 4] = ["Apple Symbols", "STIX Two Math", "Zapf Dingbats", "Hiragino Sans"];
+
+/// Área de uso privado, donde viven los iconos de las fuentes Nerd Font (fastfetch, starship…).
+/// Cada fuente de reserva les da un ancho distinto: si fluyen con el texto, lo desplazan.
+fn is_private_use(c: char) -> bool {
+    matches!(c, '\u{e000}'..='\u{f8ff}' | '\u{f0000}'..='\u{ffffd}' | '\u{100000}'..='\u{10fffd}')
+}
 
 /// El texto si es exactamente un carácter.
 fn single(text: &str) -> Option<char> {
@@ -399,7 +411,9 @@ impl GridRenderer {
             // Un símbolo que la fuente elegida no tiene va solo y anclado a su celda.
             let symbol = single(text).filter(|c| !c.is_ascii() && cell.width == 1).and_then(|c| self.symbol_family(c));
             let wide = cell.width == 2;
-            let alone = wide || symbol.is_some();
+            // Un icono va solo y anclado a su celda, así el texto que sigue conserva su columna.
+            let icon = single(text).is_some_and(is_private_use);
+            let alone = wide || symbol.is_some() || icon;
             if alone || !open {
                 let natural = alone && !text.is_ascii();
                 segments.push((col, natural, Vec::new()));
@@ -721,6 +735,14 @@ impl GridRenderer {
             top = Layer::default();
             self.draw_palette(window, palette, &mut top);
         }
+        if let Some(usage) = &scene.usage {
+            top = Layer::default();
+            self.draw_usage(window, usage, &mut top);
+        }
+        if let Some(menu) = &scene.menu {
+            top = Layer::default();
+            self.draw_menu(window, menu, &mut top);
+        }
 
         let base_end = base.shapes.len() as u32;
         let middle_end = base_end + middle.shapes.len() as u32;
@@ -797,6 +819,16 @@ mod tests {
     use tty_vt::Attrs as VtAttrs;
 
     use super::*;
+
+    #[test]
+    fn los_iconos_de_uso_privado_se_anclan_a_su_celda() {
+        for icon in ['\u{e0b0}', '\u{f179}', '\u{f8ff}', '\u{f0493}'] {
+            assert!(is_private_use(icon), "{icon:?}");
+        }
+        for text in ['a', 'ñ', '│', '→', '😀', '\u{e000}'] {
+            assert_eq!(is_private_use(text), text == '\u{e000}', "{text:?}");
+        }
+    }
 
     #[test]
     fn colores_de_celda() {

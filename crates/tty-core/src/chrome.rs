@@ -140,11 +140,22 @@ impl Layout {
                         y += px(28.0);
                     }
                     Row::Session(entry) => {
-                        let usage = matches!(rows.peek(), Some(Row::Control(SideAction::SessionUsage(pane), _)) if *pane == entry.pane);
-                        let button = if usage { px(42.0) } else { 0.0 };
-                        push(Kind::Session(entry.clone()), Rect { x, y, w: inner - button, h: px(42.0) });
-                        if usage && let Some(Row::Control(action, name)) = rows.next() {
-                            push(Kind::Control(*action, name.clone()), Rect { x: x + inner - button, y: y + px(8.0), w: button, h: px(26.0) });
+                        let actions = matches!(rows.peek(), Some(Row::Control(SideAction::SessionMenu(pane), _)) if *pane == entry.pane);
+                        let (button, gap) = (px(26.0), px(2.0));
+                        let reserved = if actions { 2.0 * button + gap + px(4.0) } else { 0.0 };
+                        push(Kind::Session(entry.clone()), Rect { x, y, w: inner - reserved, h: px(42.0) });
+                        if actions {
+                            // Ajustes y cierre comparten la fila de la sesión, alineados a la derecha.
+                            let mut at = x + inner - 2.0 * button - gap;
+                            for _ in 0..2 {
+                                let wanted = |row: &&Row| matches!(row, Row::Control(SideAction::SessionMenu(p) | SideAction::CloseSession(p), _) if *p == entry.pane);
+                                if rows.peek().is_some_and(wanted)
+                                    && let Some(Row::Control(action, name)) = rows.next()
+                                {
+                                    push(Kind::Control(*action, name.clone()), Rect { x: at, y: y + px(8.0), w: button, h: px(26.0) });
+                                    at += button + gap;
+                                }
+                            }
                         }
                         y += px(46.0);
                     }
@@ -163,16 +174,6 @@ impl Layout {
                     Row::Dossier(dossier) => {
                         push(Kind::Dossier(dossier.clone()), Rect { x, y, w: inner, h: px(40.0) });
                         y += px(44.0);
-                    }
-                    Row::Control(action @ SideAction::LocalModel(index), label)
-                        if matches!(rows.peek(), Some(Row::Control(SideAction::UnloadModel(next), _)) if next == index) =>
-                    {
-                        let button = px(72.0);
-                        push(Kind::Control(*action, label.clone()), Rect { x, y, w: inner - button - px(4.0), h: px(30.0) });
-                        if let Some(Row::Control(unload, name)) = rows.next() {
-                            push(Kind::Control(*unload, name.clone()), Rect { x: x + inner - button, y: y + px(2.0), w: button, h: px(26.0) });
-                        }
-                        y += px(34.0);
                     }
                     Row::Control(action, label) => {
                         push(Kind::Control(*action, label.clone()), Rect { x, y, w: inner, h: px(28.0) });
@@ -281,7 +282,7 @@ mod tests {
         let shown = layout(1000.0, 1.0, 1, &rows);
         assert_eq!(shown.content.x, 248.0);
         let launches: Vec<Rect> = shown.items.iter().filter(|i| matches!(i.kind, Kind::Launch(_))).map(|i| i.rect).collect();
-        assert_eq!(launches.len(), 5);
+        assert_eq!(launches.len(), 6);
         assert!(launches.windows(2).all(|w| w[1].y >= w[0].y + w[0].h), "una fila por agente, sin solaparse");
         let (x, y) = center(launches[1]);
         assert_eq!(shown.hit(x, y), Hit::Launch(Agent::Codex));
@@ -298,28 +299,34 @@ mod tests {
 
     #[test]
     fn acciones_contextuales_comparten_fila_y_conservan_su_destino() {
+        let session = |pane| Row::Session(Entry {
+            pane, project: "demo".into(), title: "Terminal".into(),
+            agent: None, state: None, since: String::new(), focused: true,
+        });
         let rows = [
-            Row::Session(Entry {
-                pane: 7, project: "demo".into(), title: "Terminal".into(),
-                agent: None, state: None, since: String::new(), focused: true,
-            }),
-            Row::Control(SideAction::SessionUsage(7), "Uso".into()),
-            Row::Control(SideAction::LocalModel(0), "Modelo".into()),
-            Row::Control(SideAction::UnloadModel(0), "Liberar RAM".into()),
+            session(7),
+            Row::Control(SideAction::SessionMenu(7), "⋯".into()),
+            Row::Control(SideAction::CloseSession(7), "×".into()),
+            session(8),
+            Row::Control(SideAction::SessionMenu(8), "⋯".into()),
+            Row::Control(SideAction::CloseSession(8), "×".into()),
         ];
         let layout = layout(1000.0, 1.0, 1, &rows);
-        for (pair, hits) in layout.items.chunks_exact(2).zip([
-            [Hit::Session(7), Hit::Control(SideAction::SessionUsage(7))],
-            [Hit::Control(SideAction::LocalModel(0)), Hit::Control(SideAction::UnloadModel(0))],
-        ]) {
-            assert!(pair[0].rect.x + pair[0].rect.w <= pair[1].rect.x);
-            assert!(pair[1].rect.y + pair[1].rect.h <= pair[0].rect.y + pair[0].rect.h);
-            for (item, hit) in pair.iter().zip(hits) {
+        assert_eq!(layout.items.len(), 6);
+        for (trio, pane) in layout.items.as_chunks::<3>().0.iter().zip([7, 8]) {
+            let expected = [Hit::Session(pane), Hit::Control(SideAction::SessionMenu(pane)), Hit::Control(SideAction::CloseSession(pane))];
+            for (item, hit) in trio.iter().zip(expected) {
                 let (x, y) = center(item.rect);
                 assert_eq!(layout.hit(x, y), hit);
             }
+            // Los tres comparten fila, de izquierda a derecha y sin tocarse.
+            assert!(trio[0].rect.x + trio[0].rect.w <= trio[1].rect.x);
+            assert!(trio[1].rect.x + trio[1].rect.w <= trio[2].rect.x);
+            assert!(trio.iter().all(|i| i.rect.y + i.rect.h <= trio[0].rect.y + trio[0].rect.h));
+            // Nada se sale de la barra.
+            assert!(trio[2].rect.x + trio[2].rect.w <= 248.0);
         }
-        assert_eq!(layout.items.len(), 4);
+        assert!(layout.items[3].rect.y >= layout.items[0].rect.y + layout.items[0].rect.h, "dos sesiones no se solapan");
     }
 
     #[test]

@@ -28,6 +28,7 @@ pub enum Action {
     NewAntigravity,
     NewGemini,
     NewOpenCode,
+    NewOllama,
     RenameTab,
     MoveTabLeft,
     MoveTabRight,
@@ -35,7 +36,7 @@ pub enum Action {
 }
 
 /// Orden, nombre visible y atajo de macOS.
-pub const ACTIONS: [(Action, &str, &str); 30] = [
+pub const ACTIONS: [(Action, &str, &str); 31] = [
     (Action::NewTab, "Nueva pestaña", "⌘T"),
     (Action::SplitRight, "Dividir a la derecha", "⌘D"),
     (Action::SplitDown, "Dividir abajo", "⇧⌘D"),
@@ -62,6 +63,7 @@ pub const ACTIONS: [(Action, &str, &str); 30] = [
     (Action::NewAntigravity, "Nueva sesión de Antigravity", ""),
     (Action::NewGemini, "Nueva sesión de Gemini", ""),
     (Action::NewOpenCode, "Nueva sesión de opencode", ""),
+    (Action::NewOllama, "Nueva sesión de Ollama (modelo local)", ""),
     (Action::RenameTab, "Renombrar pestaña", ""),
     (Action::MoveTabLeft, "Mover pestaña a la izquierda", ""),
     (Action::MoveTabRight, "Mover pestaña a la derecha", ""),

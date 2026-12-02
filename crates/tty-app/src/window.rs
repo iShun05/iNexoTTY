@@ -27,7 +27,7 @@ use tty_core::{
     usage,
 };
 use tty_pty::Command;
-use tty_render::{Fonts, GridRenderer, Hover, Scene, SideView, TabLabel};
+use tty_render::{Dashboard, Fonts, GridRenderer, Hover, MenuRow, MenuView, Scene, SideView, TabLabel, UsageView, menu_geometry};
 use tty_vt::{Frame, MouseMode, Size};
 use tty_vt_ghostty::GhosttyEngine;
 use winit::{
@@ -64,6 +64,8 @@ const DOUBLE_CLICK: Duration = Duration::from_millis(400);
 const SAVE_DELAY: Duration = Duration::from_millis(800);
 /// Con la barra visible, cada cuánto se releen los dossiers de iRelevo.
 const DOSSIER_POLL: Duration = Duration::from_secs(5);
+/// Cuánto se enseña un aviso breve.
+const NOTICE: Duration = Duration::from_secs(6);
 
 #[derive(Debug)]
 pub enum Event {
@@ -76,9 +78,10 @@ pub enum Event {
     /// Otra app pide abrir una carpeta.
     OpenRequest,
     /// Terminó la lectura de los registros de uso.
-    Usage(u64, Vec<(String, String)>),
+    Usage(u64, Dashboard),
     Telemetry(TelemetrySampler, TelemetryFrame),
-    Models(Result<(Vec<String>, Option<String>), String>),
+    /// Lista de modelos de Ollama y, si se pidió avisar, el resultado de la operación.
+    Models(Result<(Vec<String>, Option<String>), String>, bool),
 }
 
 struct Gpu {
@@ -117,6 +120,28 @@ struct PaneState {
     start_dir: Option<PathBuf>,
     local_model: Option<String>,
     counters: Option<PathBuf>,
+    /// Ajustes del chat local de este panel, tal como los dejó el último sondeo.
+    chat: Option<tty_assistant::Settings>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum MenuAction {
+    Model,
+    Web,
+    Equipment,
+    Plugins,
+    FreeRam,
+    Rename,
+    Usage,
+    Close,
+}
+
+struct MenuItem {
+    action: MenuAction,
+    label: String,
+    value: String,
+    toggle: Option<bool>,
+    danger: bool,
 }
 
 /// Lo que se está arrastrando con el botón izquierdo, además de la selección.
@@ -224,7 +249,11 @@ pub struct App {
     saved: Option<Saved>,
     save_at: Option<Instant>,
     /// Panel de uso abierto; sin filas mientras se leen los registros.
-    usage: Option<Vec<(String, String)>>,
+    usage: Option<Dashboard>,
+    /// Menú de ajustes abierto: panel y fila seleccionada.
+    menu: Option<(PaneId, usize)>,
+    /// Aviso breve que se enseña en el panel con foco.
+    notice: Option<(Instant, String)>,
     usage_cursor: usize,
     usage_request: u64,
     telemetry: Option<TelemetrySampler>,
@@ -233,7 +262,6 @@ pub struct App {
     run_id: u64,
     usage_title: String,
     local_models: Vec<String>,
-    model_status: String,
     models_available: bool,
     models_pending: bool,
     dossiers: Vec<Dossier>,
@@ -313,6 +341,8 @@ impl App {
             saved: None,
             save_at: None,
             usage: None,
+            menu: None,
+            notice: None,
             usage_cursor: 0,
             usage_request: 0,
             telemetry: Some(TelemetrySampler::default()),
@@ -321,7 +351,6 @@ impl App {
             run_id: std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_nanos() as u64,
             usage_title: String::new(),
             local_models: Vec::new(),
-            model_status: "Actualizar modelos".into(),
             models_available: false,
             models_pending: false,
             dossiers: Vec::new(),
@@ -689,7 +718,8 @@ impl App {
 
     fn show_usage_for(&mut self, pane: Option<PaneId>) {
         self.palette = None;
-        self.usage = Some(Vec::new());
+        self.usage = Some(Dashboard::default());
+        self.menu = None;
         self.usage_cursor = 0;
         self.usage_request += 1;
         self.usage_title = pane
@@ -705,14 +735,9 @@ impl App {
         let path = self.config.usage_history.then(|| self.history_path()).flatten();
         let latest = self.latest_usage.clone();
         std::thread::spawn(move || {
-            let agents = if pane.is_none() {
-                let now = std::time::SystemTime::now();
-                usage::rows(&usage::collect(&home, now), now)
-            } else {
-                Vec::new()
-            };
-            let rows = crate::usage_view::rows(path.as_deref(), latest.as_ref(), run, pane, agents);
-            let _ = proxy.send_event(Event::Usage(request, rows));
+            let report = pane.is_none().then(|| usage::collect(&home, std::time::SystemTime::now()));
+            let dashboard = crate::usage_view::dashboard(path.as_deref(), latest.as_ref(), run, pane, report);
+            let _ = proxy.send_event(Event::Usage(request, dashboard));
         });
         self.redraw();
     }
@@ -870,7 +895,7 @@ impl App {
         self.workspace = workspace;
         if saved.sidebar {
             self.sidebar = true;
-            self.refresh_models(None);
+            self.refresh_models();
             self.motion.sidebar = Tween::still(1.0);
             self.poll_soon();
         }
@@ -974,6 +999,7 @@ impl App {
             start_dir,
             local_model,
             counters,
+            chat: None,
         };
         self.panes.insert(id, pane);
         Ok(())
@@ -1028,6 +1054,9 @@ impl App {
 
     fn remove_pane(&mut self, event_loop: &ActiveEventLoop, id: PaneId) {
         let closed = self.workspace.close(id);
+        if self.menu.is_some_and(|(pane, _)| pane == id) {
+            self.menu = None;
+        }
         if let Some(path) = self.panes.get(&id).and_then(|pane| pane.counters.as_deref()) {
             self.finish_counters(id, path);
         }
@@ -1119,6 +1148,16 @@ impl App {
             pane.status.last_output = pane.session.status().last_output;
             let state = (agent.is_some() || pane.local_model.is_some())
                 .then(|| agents::classify(now, pane.status.last_output, pane.last_input));
+            // Los ajustes pueden cambiarse desde el propio chat (/modelo, /internet…).
+            if let Some(settings) = pane.counters.as_deref().and_then(|c| tty_assistant::read_settings(&tty_assistant::settings_path(c)))
+                && pane.chat.as_ref() != Some(&settings)
+            {
+                if !settings.model.is_empty() {
+                    pane.local_model = Some(settings.model.clone());
+                }
+                pane.chat = Some(settings);
+                changed = true;
+            }
             if agent != pane.agent || state != pane.agent_state {
                 pane.agent = agent;
                 pane.agent_state = state;
@@ -1161,29 +1200,32 @@ impl App {
                     pane: id,
                     project: pane.project.clone(),
                     title: Self::title_of(pane),
-                    agent: pane.agent,
+                    agent: pane.agent.or_else(|| pane.local_model.as_ref().map(|_| Agent::Ollama)),
                     state: if pane.attention { Some(AgentState::Attention) } else { pane.agent_state },
                     since: pane.agent_state.map(|_| agents::ago(pane.since.elapsed())).unwrap_or_default(),
                     focused: Some(id) == focused,
                 })
             })
             .collect();
-        let mut rows = agents::sidebar_rows(&entries, self.filter, &self.side_query, &self.installed, &self.dossiers);
+        // Con un Ollama activo se ofrece aunque su programa no esté en el PATH.
+        let mut installed = self.installed.clone();
+        if self.models_available && !installed.contains(&Agent::Ollama) {
+            installed.push(Agent::Ollama);
+        }
+        let mut rows = agents::sidebar_rows(&entries, self.filter, &self.side_query, &installed, &self.dossiers);
         rows.insert(2, SideRow::Control(SideAction::GlobalUsage, "Consumo global".into()));
         let mut rows: Vec<_> = rows.into_iter().flat_map(|row| {
             let extra = match &row {
-                SideRow::Session(entry) => Some(SideRow::Control(
-                    SideAction::SessionUsage(entry.pane), "Uso".into(),
-                )),
-                _ => None,
+                SideRow::Session(entry) => vec![
+                    SideRow::Control(SideAction::SessionMenu(entry.pane), "⋯".into()),
+                    SideRow::Control(SideAction::CloseSession(entry.pane), "×".into()),
+                ],
+                _ => Vec::new(),
             };
             std::iter::once(row).chain(extra)
         }).collect();
-        rows.push(SideRow::Heading("Modelos locales · Ollama".into()));
-        rows.push(SideRow::Control(SideAction::RefreshModels, self.model_status.clone()));
-        for (index, model) in self.local_models.iter().enumerate() {
-            rows.push(SideRow::Control(SideAction::LocalModel(index), model.clone()));
-            rows.push(SideRow::Control(SideAction::UnloadModel(index), "Liberar RAM".into()));
+        if let Some(bytes) = self.latest_usage.as_ref().and_then(|f| f.model_bytes).filter(|b| *b > 0) {
+            rows.push(SideRow::Control(SideAction::UnloadModels, format!("Liberar RAM de Ollama · {}", crate::usage_view::size(bytes))));
         }
         rows
     }
@@ -1197,7 +1239,7 @@ impl App {
         self.motion.sidebar.go(if self.sidebar { 1.0 } else { 0.0 }, duration, Instant::now());
         if self.sidebar {
             self.dossiers_at = None;
-            self.refresh_models(None);
+            self.refresh_models();
             self.poll_agents();
             self.poll_soon();
         } else {
@@ -1219,41 +1261,52 @@ impl App {
         }
     }
 
-    fn refresh_models(&mut self, unload: Option<String>) {
+    /// Lee los modelos instalados de Ollama sin molestar si no está activo.
+    fn refresh_models(&mut self) {
         if self.models_pending {
             return;
         }
         self.models_pending = true;
-        self.model_status = if unload.is_some() { "Liberando modelo…" } else { "Buscando modelos…" }.into();
+        let proxy = self.proxy.clone();
+        std::thread::spawn(move || {
+            let result = tty_assistant::Chat::models().map(|models| (models, None));
+            let _ = proxy.send_event(Event::Models(result, false));
+        });
+    }
+
+    /// Descarga de memoria todos los modelos cargados; los archivos se conservan.
+    fn unload_models(&mut self) {
+        if self.models_pending {
+            return;
+        }
+        self.models_pending = true;
+        self.notify("Liberando la RAM de Ollama…");
         let proxy = self.proxy.clone();
         std::thread::spawn(move || {
             let result = (|| {
-                let message = if let Some(model) = unload {
-                    tty_assistant::Chat::new(model.clone()).unload()?;
-                    if tty_assistant::Chat::running_models()?.iter().any(|running| running.name == model) {
-                        Some("El modelo sigue cargado · actualizar".into())
-                    } else {
-                        Some("Modelo liberado · actualizar".into())
-                    }
-                } else {
-                    None
-                };
-                Ok((tty_assistant::Chat::models()?, message))
+                let freed = tty_assistant::Chat::unload_all()?;
+                let message = if freed == 0 { "Ollama no tenía modelos cargados".to_owned() } else { format!("RAM liberada: {freed} modelo(s) descargado(s)") };
+                Ok((tty_assistant::Chat::models()?, Some(message)))
             })();
-            let _ = proxy.send_event(Event::Models(result));
+            let _ = proxy.send_event(Event::Models(result, true));
         });
+    }
+
+    fn notify(&mut self, text: impl Into<String>) {
+        self.notice = Some((Instant::now(), text.into()));
         self.redraw();
     }
 
-    fn launch_model(&mut self, index: usize) {
-        let Some(model) = self.local_models.get(index).cloned() else { return };
+    /// Abre una terminal de chat con un modelo local. Sin modelo, el propio chat
+    /// pregunta cuál usar si hay más de uno.
+    fn launch_model(&mut self, model: Option<String>) {
         let Some(data) = self.session_path.as_deref().and_then(std::path::Path::parent) else { return };
         let cwd = self.focused_pane().and_then(|pane| pane.status.cwd.clone().or_else(|| pane.start_dir.clone()));
         let mut command = self.command(cwd);
         let program = match std::env::current_exe().ok().and_then(|path| path.into_os_string().into_string().ok()) {
             Some(program) => program,
             None => {
-                self.model_status = "No se pudo localizar iNexoTTY".into();
+                self.notify("No se pudo localizar iNexoTTY");
                 return;
             }
         };
@@ -1262,14 +1315,14 @@ impl App {
         let directory = data.join("local-counters");
         if let Err(error) = std::fs::create_dir_all(&directory) {
             self.workspace.close(id);
-            self.model_status = format!("No se pudieron preparar los contadores: {error}");
+            self.notify(format!("No se pudieron preparar los contadores: {error}"));
             self.relayout();
             return;
         }
         let counters = directory.join(format!("{stamp}-{id}.json"));
-        let Some(counter_arg) = counters.to_str() else {
+        let Some(counter_arg) = counters.to_str().map(str::to_owned) else {
             self.workspace.close(id);
-            self.model_status = "Ruta de contadores no válida".into();
+            self.notify("Ruta de contadores no válida");
             return;
         };
         command.program = Some(program);
@@ -1279,15 +1332,124 @@ impl App {
         } else {
             command.env_remove.push("INEXOTTY_LOCAL_BELL".into());
         }
-        command.args = vec!["--local-chat".into(), model.clone(), counter_arg.into()];
-        match self.spawn_command(id, command, Some(model), Some(counters)) {
+        command.args = vec!["--local-chat".into(), counter_arg];
+        command.args.extend(model.clone());
+        match self.spawn_command(id, command, Some(model.unwrap_or_else(|| "Ollama".into())), Some(counters)) {
             Ok(()) => self.report_focus_change(),
             Err(error) => {
                 self.workspace.close(id);
-                self.model_status = format!("No se pudo abrir el modelo: {error}");
+                self.notify(format!("No se pudo abrir Ollama: {error}"));
             }
         }
         self.relayout();
+    }
+
+    fn menu_items(&self, id: PaneId) -> Vec<MenuItem> {
+        let item = |action, label: &str, value: String, toggle, danger| MenuItem { action, label: label.into(), value, toggle, danger };
+        let mut items = Vec::new();
+        if let Some(chat) = self.chat_settings(id) {
+            let model = if chat.model.is_empty() { "sin elegir".to_owned() } else { chat.model.clone() };
+            let label = if self.local_models.len() > 1 { "Cambiar de modelo" } else { "Modelo" };
+            items.push(item(MenuAction::Model, label, model, None, false));
+            items.push(item(MenuAction::Web, "Búsqueda y lectura en internet", String::new(), Some(chat.web), false));
+            items.push(item(MenuAction::Equipment, "Manipulación del equipo", String::new(), Some(chat.equipment), false));
+            items.push(item(MenuAction::Plugins, "Plugins y servidores MCP", String::new(), Some(chat.plugins), false));
+            items.push(item(MenuAction::FreeRam, "Liberar la RAM de los modelos", String::new(), None, false));
+        }
+        items.push(item(MenuAction::Rename, "Renombrar la pestaña", String::new(), None, false));
+        items.push(item(MenuAction::Usage, "Ver el consumo", String::new(), None, false));
+        items.push(item(MenuAction::Close, "Cerrar la terminal", String::new(), None, true));
+        items
+    }
+
+    /// Ajustes del chat local de un panel; `None` si el panel es una terminal normal.
+    fn chat_settings(&self, id: PaneId) -> Option<tty_assistant::Settings> {
+        let pane = self.panes.get(&id)?;
+        let counters = pane.counters.as_deref()?;
+        Some(
+            tty_assistant::read_settings(&tty_assistant::settings_path(counters))
+                .or_else(|| pane.chat.clone())
+                .unwrap_or_else(|| tty_assistant::Settings {
+                    model: pane.local_model.clone().filter(|m| m != "Ollama").unwrap_or_default(),
+                    ..tty_assistant::Settings::default()
+                }),
+        )
+    }
+
+    /// Cambia un ajuste del chat de un panel. El chat lo lee antes de su siguiente mensaje.
+    fn update_chat(&mut self, id: PaneId, change: impl FnOnce(&mut tty_assistant::Settings)) {
+        let Some(mut settings) = self.chat_settings(id) else { return };
+        change(&mut settings);
+        let Some(path) = self.panes.get(&id).and_then(|p| p.counters.as_deref()).map(tty_assistant::settings_path) else { return };
+        if let Err(error) = tty_assistant::write_settings(&path, &settings) {
+            self.notify(format!("No se pudieron guardar los ajustes: {error}"));
+            return;
+        }
+        if let Some(pane) = self.panes.get_mut(&id) {
+            if !settings.model.is_empty() {
+                pane.local_model = Some(settings.model.clone());
+            }
+            pane.chat = Some(settings);
+        }
+    }
+
+    fn open_menu(&mut self, id: PaneId) {
+        self.palette = None;
+        self.usage = None;
+        self.menu = Some((id, 0));
+        if self.chat_settings(id).is_some() {
+            self.refresh_models();
+        }
+        self.motion.palette = Tween::still(0.0);
+        let duration = self.duration(PALETTE_TIME);
+        self.motion.palette.go(1.0, duration, Instant::now());
+        self.redraw();
+    }
+
+    fn activate_menu(&mut self, event_loop: &ActiveEventLoop, id: PaneId, action: MenuAction) {
+        match action {
+            MenuAction::Model => {
+                let models = self.local_models.clone();
+                if models.len() < 2 {
+                    self.notify("Solo hay un modelo instalado en Ollama");
+                } else {
+                    self.update_chat(id, |s| {
+                        let next = models.iter().position(|m| *m == s.model).map_or(0, |i| (i + 1) % models.len());
+                        s.model = models[next].clone();
+                    });
+                }
+            }
+            MenuAction::Web => self.update_chat(id, |s| s.web = !s.web),
+            MenuAction::Equipment => self.update_chat(id, |s| s.equipment = !s.equipment),
+            MenuAction::Plugins => self.update_chat(id, |s| s.plugins = !s.plugins),
+            MenuAction::FreeRam => self.unload_models(),
+            MenuAction::Rename => {
+                self.menu = None;
+                if let Some(index) = self.workspace.tabs.iter().position(|t| t.panes().contains(&id)) {
+                    self.start_rename(index);
+                }
+            }
+            MenuAction::Usage => {
+                self.menu = None;
+                self.show_session_usage(id);
+            }
+            MenuAction::Close => {
+                self.menu = None;
+                self.hover = None;
+                self.close_pane(event_loop, id);
+            }
+        }
+        self.redraw();
+    }
+
+    /// Fila del menú bajo el puntero.
+    fn menu_row_at(&self, position: PhysicalPosition<f64>) -> Option<usize> {
+        let (id, _) = self.menu?;
+        let state = self.state.as_ref()?;
+        let size = state.window.inner_size();
+        let window = Rect { x: 0.0, y: 0.0, w: size.width as f32, h: size.height as f32 };
+        let (_, rows) = menu_geometry(window, state.window.scale_factor() as f32, self.menu_items(id).len());
+        rows.iter().position(|r| r.contains(position.x as f32, position.y as f32))
     }
 
     /// Cambia a la pestaña del panel y le da el foco.
@@ -1352,16 +1514,15 @@ impl App {
                 self.side_scroll = 0.0;
             }
             Hit::Session(pane) => self.go_to(pane),
+            Hit::Launch(Agent::Ollama) => self.launch_model(None),
             Hit::Launch(agent) => self.launch(agent),
             Hit::Control(SideAction::GlobalUsage) => self.show_usage(),
-            Hit::Control(SideAction::SessionUsage(id)) => self.show_session_usage(id),
-            Hit::Control(SideAction::RefreshModels) => self.refresh_models(None),
-            Hit::Control(SideAction::LocalModel(index)) => self.launch_model(index),
-            Hit::Control(SideAction::UnloadModel(index)) => {
-                if let Some(model) = self.local_models.get(index).cloned() {
-                    self.refresh_models(Some(model));
-                }
+            Hit::Control(SideAction::SessionMenu(id)) => self.open_menu(id),
+            Hit::Control(SideAction::CloseSession(id)) => {
+                self.hover = None;
+                self.close_pane(event_loop, id);
             }
+            Hit::Control(SideAction::UnloadModels) => self.unload_models(),
             Hit::Search | Hit::Sidebar | Hit::Content => {}
         }
         self.redraw();
@@ -1485,6 +1646,7 @@ impl App {
             Action::NewAntigravity => self.launch(Agent::Antigravity),
             Action::NewGemini => self.launch(Agent::Gemini),
             Action::NewOpenCode => self.launch(Agent::OpenCode),
+            Action::NewOllama => self.launch_model(None),
             Action::ShowUsage => self.show_usage(),
             Action::RenameTab => self.start_rename(self.workspace.active),
             Action::MoveTabLeft | Action::MoveTabRight => {
@@ -1722,6 +1884,23 @@ impl App {
             self.redraw();
             return;
         }
+        if let Some((id, cursor)) = self.menu {
+            let count = self.menu_items(id).len().max(1);
+            match &event.logical_key {
+                WKey::Named(NamedKey::ArrowDown) => self.menu = Some((id, (cursor + 1) % count)),
+                WKey::Named(NamedKey::ArrowUp) => self.menu = Some((id, (cursor + count - 1) % count)),
+                WKey::Named(NamedKey::Enter | NamedKey::Space) => {
+                    if let Some(item) = self.menu_items(id).get(cursor) {
+                        let action = item.action;
+                        self.activate_menu(event_loop, id, action);
+                    }
+                }
+                WKey::Named(NamedKey::Escape) => self.menu = None,
+                _ => {}
+            }
+            self.redraw();
+            return;
+        }
         if self.usage.is_some() {
             match &event.logical_key {
                 WKey::Named(NamedKey::ArrowDown) => self.scroll_usage(1),
@@ -1835,6 +2014,13 @@ impl App {
 
     fn mouse_moved(&mut self, position: PhysicalPosition<f64>) {
         self.mouse = position;
+        if let Some((id, cursor)) = self.menu {
+            if let Some(row) = self.menu_row_at(position).filter(|row| *row != cursor) {
+                self.menu = Some((id, row));
+                self.redraw();
+            }
+            return;
+        }
         if self.drag.is_some() {
             self.drag_to(position);
             return;
@@ -1960,6 +2146,15 @@ impl App {
             if self.rename.is_some() {
                 self.finish_rename(true);
             }
+            if let Some((id, _)) = self.menu {
+                let row = self.menu_row_at(position).filter(|_| button == Button::Left);
+                match row.and_then(|row| self.menu_items(id).get(row).map(|item| item.action)) {
+                    Some(action) => self.activate_menu(event_loop, id, action),
+                    None => self.menu = None,
+                }
+                self.redraw();
+                return;
+            }
             if self.usage.take().is_some() | self.palette.take().is_some() {
                 self.redraw();
                 return;
@@ -2031,13 +2226,16 @@ impl App {
 
     /// La rueda actúa sobre el panel bajo el puntero.
     fn scroll_usage(&mut self, amount: isize) {
-        if let Some(rows) = &self.usage {
-            self.usage_cursor = self.usage_cursor.saturating_add_signed(amount).min(rows.len().saturating_sub(1));
+        if let Some(dashboard) = &self.usage {
+            self.usage_cursor = self.usage_cursor.saturating_add_signed(amount).min(dashboard.rows.len().saturating_sub(1));
             self.redraw();
         }
     }
 
     fn wheel(&mut self, delta: MouseScrollDelta) {
+        if self.menu.is_some() {
+            return;
+        }
         if self.usage.is_some() {
             let y = match delta {
                 MouseScrollDelta::LineDelta(_, y) => y,
@@ -2151,7 +2349,7 @@ impl App {
                 };
                 TabLabel {
                     title,
-                    agent: pane.and_then(|p| p.agent),
+                    agent: pane.and_then(|p| p.agent.or_else(|| p.local_model.as_ref().map(|_| Agent::Ollama))),
                     attention: tab.panes().iter().any(|id| self.panes.get(id).is_some_and(|p| p.attention)),
                 }
             })
@@ -2190,6 +2388,9 @@ impl App {
         if let Some((_, _, text)) = self.pending_paste.as_ref().filter(|(at, pane, _)| at.elapsed() < CONFIRM && *pane == id) {
             return Some(format!("Vas a pegar {} líneas. Repite ⌘V para confirmar.", text.lines().count()));
         }
+        if let Some((_, text)) = self.notice.as_ref().filter(|(at, _)| at.elapsed() < NOTICE) {
+            return Some(text.clone());
+        }
         self.config_error
             .as_ref()
             .map(|e| format!("Configuración no aplicada: {}", e.split_whitespace().collect::<Vec<_>>().join(" ")))
@@ -2206,10 +2407,17 @@ impl App {
             .filter(|t| !t.is_empty())
             .unwrap_or_else(|| "iNexoTTY".into());
         let matches = self.palette.as_ref().map(|p| p.matches()).unwrap_or_default();
-        let items: Vec<(&str, &str)> = match &self.usage {
-            Some(rows) if rows.is_empty() => vec![("Leyendo los registros…", "")],
-            Some(rows) => rows.iter().map(|r| (r.0.as_str(), r.1.as_str())).collect(),
-            None => matches.iter().map(|m| (m.1, m.2)).collect(),
+        let items: Vec<(&str, &str)> = matches.iter().map(|m| (m.1, m.2)).collect();
+        let menu_items = self.menu.map(|(id, _)| self.menu_items(id)).unwrap_or_default();
+        let menu_rows: Vec<MenuRow<'_>> = menu_items
+            .iter()
+            .map(|i| MenuRow { label: &i.label, value: &i.value, toggle: i.toggle, danger: i.danger })
+            .collect();
+        let menu_title = self.menu.and_then(|(id, _)| self.panes.get(&id)).map(Self::title_of).unwrap_or_default();
+        let menu_hint = if self.menu.is_some_and(|(id, _)| self.chat_settings(id).is_some()) {
+            "Los cambios se aplican al siguiente mensaje"
+        } else {
+            "Terminal"
         };
         let now = Instant::now();
         let progress = self.motion.sidebar.value(now);
@@ -2289,7 +2497,7 @@ impl App {
                     frame: &pane.frame,
                     selected: Some(selected),
                     marks,
-                    focused: self.focused && has_focus && self.palette.is_none() && self.usage.is_none(),
+                    focused: self.focused && has_focus && self.palette.is_none() && self.usage.is_none() && self.menu.is_none(),
                     preedit: if has_focus && self.palette.is_none() { &self.preedit } else { "" },
                     banner: banner.as_deref(),
                     link: self.link.as_ref().filter(|l| l.0 == *id).map_or(empty, |l| &l.1.cells),
@@ -2310,22 +2518,27 @@ impl App {
                 searching: self.side_searching,
                 pulse,
             },
-            palette: match (&self.usage, &self.palette) {
-                (Some(_), _) => Some(tty_render::Palette {
-                    query: &self.usage_title,
-                    items: &items,
-                    selected: self.usage_cursor,
-                    read_only: true,
-                    progress: palette_progress,
-                }),
-                (None, palette) => palette.as_ref().map(|p| tty_render::Palette {
-                    query: &p.query,
-                    items: &items,
-                    selected: p.selected,
-                    read_only: false,
-                    progress: palette_progress,
-                }),
-            },
+            palette: self.palette.as_ref().filter(|_| self.usage.is_none() && self.menu.is_none()).map(|p| tty_render::Palette {
+                query: &p.query,
+                items: &items,
+                selected: p.selected,
+                read_only: false,
+                progress: palette_progress,
+            }),
+            usage: self.usage.as_ref().filter(|_| self.menu.is_none()).map(|dashboard| UsageView {
+                title: &self.usage_title,
+                dashboard,
+                loading: dashboard.is_empty(),
+                cursor: self.usage_cursor,
+                progress: palette_progress,
+            }),
+            menu: self.menu.map(|(_, selected)| MenuView {
+                title: &menu_title,
+                subtitle: menu_hint,
+                rows: &menu_rows,
+                selected,
+                progress: palette_progress,
+            }),
             fade,
         };
         let view = texture.texture.create_view(&Default::default());
@@ -2444,22 +2657,26 @@ impl ApplicationHandler<Event> for App {
             Event::Config => self.reload_config(),
             Event::OpenRequest => self.open_requested(),
             Event::Hotkey => self.summon(event_loop),
-            Event::Models(result) => {
+            Event::Models(result, announce) => {
                 self.models_pending = false;
                 match result {
                     Ok((models, message)) => {
-                        self.model_status = message.unwrap_or_else(|| if models.is_empty() {
-                            "Sin modelos · actualizar".into()
-                        } else {
-                            "Actualizar modelos".into()
-                        });
                         self.models_available = true;
                         self.local_models = models;
+                        if let Some(message) = message {
+                            // La RAM se ve libre desde ya; la siguiente muestra lo confirma.
+                            if let Some(frame) = self.latest_usage.as_mut() {
+                                frame.model_bytes = Some(0);
+                            }
+                            self.notify(message);
+                        }
                     }
                     Err(error) => {
-                        self.model_status = "Error de Ollama · reintentar".into();
                         self.models_available = false;
                         eprintln!("Ollama: {error}");
+                        if announce {
+                            self.notify("Ollama no responde. Comprueba que está abierto.");
+                        }
                     }
                 }
                 if let Some(layout) = self.current_layout() {

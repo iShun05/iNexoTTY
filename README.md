@@ -3,7 +3,7 @@
 <p align="center">Terminal nativa, rápida y modular, escrita en Rust, con libghostty-vt y dibujo por GPU.</p>
 <p align="center">[iNexo](https://github.com/iShun05/Nexo) · **iNexoTTY** · [iRelevo](https://github.com/iShun05/iRelevo)</p>
 <p align="center"><img src="docs/captura.png" width="900" alt="iNexoTTY con datos de ejemplo"></p>
-**Versión actual:** v0.19 · **Plataforma publicada:** macOS 13 o posterior, Apple Silicon (probada en macOS 27.2.1). Linux y Windows llegan en la fase 2.
+**Versión actual:** v0.20 · **Plataforma publicada:** macOS 13 o posterior, Apple Silicon (probada en macOS 27.2.1). Linux y Windows llegan en la fase 2.
 
 ## Descargar e instalar
 1. Descarga [iNexoTTY.zip](https://github.com/iShun05/iNexoTTY/releases/latest/download/iNexoTTY.zip).
@@ -13,7 +13,7 @@
 ## Funciones principales
 - Pestañas, divisiones y paleta de órdenes. Los paneles nuevos abren en el directorio del actual (si la shell lo anuncia).
 - Interfaz según [DESIGN.md](DESIGN.md): pestañas en la barra de título, superficies redondeadas, paleta flotante y animaciones (`animations = false` o «Reducir movimiento» las apagan).
-- Barra de sesiones (⌘B): paneles por proyecto, agente detectado, estado estimado, búsqueda y apertura de agentes instalados.
+- Barra de sesiones (⌘B): paneles por proyecto, agente detectado, estado estimado, búsqueda y apertura de agentes instalados. Cada sesión tiene ⋯ (ajustes) y × (cerrar).
 - Líneas de caja y bloques dibujados por la app, sin huecos con cualquier fuente.
 - Búsqueda en el historial sin distinguir mayúsculas ni tildes.
 - Salto entre órdenes (necesita la integración de la shell) y cinco temas sobre negro.
@@ -35,13 +35,39 @@
 - **Avisos.** Si abres Claude Code desde la barra o la paleta, toca la campana al terminar o pedir permiso (solo en esa sesión; tus ajustes no cambian; `agent_bell = false` lo desactiva). Si lo abres escribiendo `claude`, puedes activarlo con `"preferredNotifChannel": "terminal_bell"` en sus ajustes. Codex ya toca la campana por defecto cuando su panel no tiene el foco.
 - **Uso** (paleta → «Uso de agentes»): tokens de las últimas 24 horas y 7 días por agente y modelo, y la cuota que informa Codex. Se calcula en tu Mac a partir de los registros de `~/.claude/projects` y `~/.codex/sessions`; solo se leen fechas, modelos y contadores, nunca las conversaciones, y nada sale del equipo.
 
-## Modelos locales y consumo
+## Ollama, modelos locales y consumo
 
-En macOS, abre la barra lateral con ⌘B. **Modelos locales · Ollama** aparece debajo de **Nueva sesión** y lista los modelos instalados de un Ollama activo en `127.0.0.1:11434`. Selecciona un modelo para abrir su terminal de conversación. **Liberar RAM** detiene su carga en Ollama y conserva los pesos en disco. Si otro panel vuelve a consultar el modelo, Ollama lo carga de nuevo.
+**Ollama** aparece en **Nueva sesión** junto a los demás agentes, con la letra O (también en la paleta: «Nueva sesión de Ollama»). Abre una terminal de chat con tus modelos locales de un Ollama activo en `127.0.0.1:11434`. Con más de un modelo instalado, el propio chat te deja elegir (`/modelo` lo cambia cuando quieras).
 
-Un modelo compatible puede proponer leer una URL HTTPS pública, crear un archivo nuevo en el directorio de trabajo o abrir el navegador, Finder, Calculator o TextEdit, y mostrar un elemento de la carpeta de trabajo en Finder. La terminal muestra la operación y pide un código nuevo para autorizar cada propuesta. El historial de consumo guarda cifras, sin registrar las conversaciones.
+Cada terminal de chat tiene sus ajustes, independientes de las demás. Se cambian con el botón **⋯** de su sesión en la barra o en el chat con `/internet`, `/equipo` y `/plugins` (sin argumento se invierten; también `on`/`off`). Se aplican al siguiente mensaje:
 
-**Consumo global** muestra los procesos de las terminales, memoria compartida comunicada por Ollama, los tokens de sesiones locales y los recuentos disponibles de Claude Code y Codex. **Uso** junto a cada terminal muestra el árbol de procesos y, para un chat local, sus propios tokens. Los procesos de Ollama se comparten entre chats. El ajuste TOML `usage_history = false` pausa el registro de muestras. El historial se recorre con ↑/↓ o la rueda.
+| Ajuste | Qué permite al modelo | Por defecto |
+|---|---|---|
+| Internet | buscar (Wikipedia y respuestas de DuckDuckGo), leer una página HTTPS pública y abrir el navegador | sí |
+| Equipo | crear un archivo nuevo en la carpeta de trabajo, mostrarlo en Finder y abrir Finder, Calculator o TextEdit | sí |
+| Plugins | usar las herramientas de tus servidores MCP | sí (si hay servidores configurados) |
+
+Con un ajuste apagado, esas herramientas ni se le ofrecen al modelo. Con uno encendido, cada propuesta se muestra y pide un código nuevo para autorizarla. `/ajustes` resume el estado.
+
+**Plugins (MCP).** Se leen de `~/.config/inexotty/mcp.json` con el formato habitual de otros clientes:
+
+```json
+{ "mcpServers": { "nombre": { "command": "npx", "args": ["-y", "paquete"], "env": {} } } }
+```
+
+Los servidores arrancan al abrir el chat (si «Plugins» está encendido y hay alguno configurado) y se cierran al apagarlos. Un plugin de búsqueda web te da una búsqueda completa, más allá de Wikipedia.
+
+Búsqueda completa y local con [SearXNG](https://github.com/searxng/searxng) (Docker) y el servidor MCP `mcp-searxng`. Crea `~/.config/inexotty/searxng/settings.yml` con `use_default_settings: true`, una `secret_key` propia, `server.limiter: false` y `search.formats: [html, json]`, y arráncalo solo en local:
+
+```sh
+docker run -d --name searxng -p 127.0.0.1:8888:8080 -v ~/.config/inexotty/searxng:/etc/searxng searxng/searxng:latest
+```
+
+Después añade a `mcp.json` `"searxng": { "command": "npx", "args": ["-y", "mcp-searxng@2.12.0"], "env": { "SEARXNG_URL": "http://127.0.0.1:8888" } }`. Tras reiniciar el equipo, `docker start searxng` lo vuelve a levantar.
+
+**Liberar RAM de Ollama** aparece en la barra solo cuando hay modelos cargados, y descarga todos conservando los pesos en disco. El historial de consumo guarda cifras, sin registrar las conversaciones.
+
+**Consumo global** (y **Ver el consumo** en el menú ⋯ de cada terminal) combina gráficos y datos: tarjetas con el valor actual y su curva reciente (CPU, memoria, modelos en RAM, tokens), barras con el reparto de tokens por agente y las cuotas, y debajo las filas exactas y el historial, que se recorre con ↑/↓ o la rueda. El ajuste TOML `usage_history = false` pausa el registro de muestras.
 
 La búsqueda reconoce frases partidas por el ancho del panel. Si hay un programa activo, macOS muestra botones explícitos para cancelar o cerrar.
 
