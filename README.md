@@ -47,6 +47,8 @@ Cada terminal de chat tiene sus ajustes, independientes de las demás. Se cambia
 | Equipo | crear un archivo nuevo en la carpeta de trabajo, mostrarlo en Finder y abrir Finder, Calculator o TextEdit | sí |
 | Plugins | usar las herramientas de tus servidores MCP | sí (si hay servidores configurados) |
 
+En el chat se ve cada paso: la herramienta que propone el modelo, el recuadro de permiso, el resultado con su tiempo y, al final de cada respuesta, el tiempo y los tokens. Las respuestas se muestran con su formato (negritas, listas, enlaces y código). `INEXOTTY_OLLAMA` permite usar otro puerto de este mismo equipo (por ejemplo `http://127.0.0.1:11435`); cualquier otra dirección se ignora.
+
 Con un ajuste apagado, esas herramientas ni se le ofrecen al modelo. Con uno encendido, cada propuesta se muestra y pide un código nuevo para autorizarla. `/ajustes` resume el estado.
 
 **Plugins (MCP).** Se leen de `~/.config/inexotty/mcp.json` con el formato habitual de otros clientes:

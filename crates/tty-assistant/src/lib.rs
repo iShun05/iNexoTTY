@@ -2,6 +2,7 @@
 
 pub mod mcp;
 pub mod settings;
+pub mod view;
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -15,6 +16,27 @@ use std::{
 };
 
 const OLLAMA: &str = "http://127.0.0.1:11434";
+
+/// Dirección de Ollama. `INEXOTTY_OLLAMA` solo cambia el puerto o el nombre local: cualquier
+/// destino que no sea de este equipo se ignora, para que una conversación no salga de él.
+fn ollama_base() -> String {
+    std::env::var("INEXOTTY_OLLAMA")
+        .ok()
+        .filter(|value| is_local_base(value))
+        .map(|value| value.trim_end_matches('/').to_owned())
+        .unwrap_or_else(|| OLLAMA.to_owned())
+}
+
+fn is_local_base(value: &str) -> bool {
+    url::Url::parse(value).is_ok_and(|u| {
+        u.scheme() == "http"
+            && u.username().is_empty()
+            && u.password().is_none()
+            && u.path() == "/"
+            && (matches!(u.host(), Some(url::Host::Ipv4(ip)) if ip.is_loopback())
+                || u.host_str() == Some("localhost"))
+    })
+}
 const MAX_RESPONSE: &str = "2097152";
 
 fn curl(args: &[&str], body: Option<&str>) -> Result<String, String> {
@@ -71,7 +93,7 @@ fn curl(args: &[&str], body: Option<&str>) -> Result<String, String> {
 }
 
 fn api(path: &str, data: Option<&Value>) -> Result<Value, String> {
-    let url = format!("{OLLAMA}{path}");
+    let url = format!("{}{path}", ollama_base());
     let timeout = match path {
         "/api/tags" | "/api/ps" => "2",
         "/api/show" => "3",
@@ -112,6 +134,22 @@ pub struct RunningModel {
     #[serde(default)]
     pub size_vram: u64,
 }
+
+/// Lo que hace el chat mientras responde, para que la terminal lo muestre paso a paso.
+#[derive(Clone, Debug)]
+pub enum Step {
+    /// Se envía la conversación al modelo (`round` cuenta las vueltas con herramientas).
+    Thinking { round: usize },
+    /// El modelo ha contestado; `tools` es cuántas herramientas pide.
+    Replied { tools: usize },
+    /// El modelo propone una herramienta; se mostrará antes de pedir permiso.
+    Tool { name: String, args: Value },
+    Denied,
+    Running,
+    Finished { ok: bool, summary: String, millis: u128 },
+}
+
+const DENIED: &str = "El usuario no ha autorizado esta acción";
 
 pub struct Chat {
     model: String,
@@ -182,8 +220,8 @@ impl Chat {
                 Err(error) => notes.push(format!("Plugins: {error}")),
                 Ok(configs) if configs.is_empty() => notes.push(NO_SERVERS.into()),
                 Ok(configs) => {
+                    // El número de herramientas se ve en el estado, no hace falta un aviso aparte.
                     let servers = mcp::Servers::start(configs);
-                    notes.push(format!("Plugins: {} herramientas disponibles", servers.tools.len()));
                     notes.extend(servers.failures.iter().map(|f| format!("Plugins: no arrancó {f}")));
                     self.servers = Some(servers);
                 }
@@ -251,17 +289,32 @@ impl Chat {
         &mut self,
         text: &str,
         workspace: &Path,
-        mut approve: F,
+        approve: F,
     ) -> Result<String, String>
     where
         F: FnMut(&str, &Value) -> bool,
+    {
+        self.send_with_steps(text, workspace, approve, |_| {})
+    }
+    /// Como `send_with_consent`, avisando de cada paso a `steps`.
+    pub fn send_with_steps<F, S>(
+        &mut self,
+        text: &str,
+        workspace: &Path,
+        mut approve: F,
+        mut steps: S,
+    ) -> Result<String, String>
+    where
+        F: FnMut(&str, &Value) -> bool,
+        S: FnMut(Step),
     {
         if !Self::is_local_model(&self.model) {
             return Err("El modelo no está disponible en local".into());
         }
         let mut messages = self.messages.clone();
         messages.push(json!({"role":"user", "content":text}));
-        for _ in 0..5 {
+        for round in 1..=5 {
+            steps(Step::Thinking { round });
             let mut request = json!({"model": format!("{}:local", self.model), "messages": messages, "stream": false});
             let tools = tools_schema(&self.settings, self.servers.as_ref());
             if !tools.is_empty() {
@@ -285,6 +338,7 @@ impl Chat {
                 .as_array()
                 .cloned()
                 .unwrap_or_default();
+            steps(Step::Replied { tools: calls.len() });
             let answer = message["content"].as_str().unwrap_or("").to_owned();
             messages.push(message);
             if calls.is_empty() {
@@ -321,9 +375,18 @@ impl Chat {
                     shown["arguments"] = args.clone();
                     display_args = shown;
                 }
+                steps(Step::Tool { name: name.to_owned(), args: display_args.clone() });
+                // Al responder el permiso se anota el paso y desde ahí se cuenta el tiempo.
+                let mut started = std::time::Instant::now();
+                let mut ask = |args: &Value| {
+                    let ok = approve(name, args);
+                    started = std::time::Instant::now();
+                    steps(if ok { Step::Running } else { Step::Denied });
+                    ok
+                };
                 let result = if let Some(index) = plugin {
-                    if !approve(name, &display_args) {
-                        Err("El usuario no ha autorizado esta acción".to_owned())
+                    if !ask(&display_args) {
+                        Err(DENIED.to_owned())
                     } else {
                         match self.servers.as_mut() {
                             Some(servers) => servers.call(index, args),
@@ -334,8 +397,8 @@ impl Chat {
                     Err("Herramienta desconocida".to_owned())
                 } else if !allowed {
                     Err("El usuario ha desactivado esta herramienta".to_owned())
-                } else if !approve(name, &display_args) {
-                    Err("El usuario no ha autorizado esta acción".to_owned())
+                } else if !ask(&display_args) {
+                    Err(DENIED.to_owned())
                 } else {
                     match name {
                         "search_web" => args["query"]
@@ -371,7 +434,12 @@ impl Chat {
                         _ => unreachable!(),
                     }
                 };
+                let denied = matches!(&result, Err(e) if e == DENIED);
+                let ok = result.is_ok();
                 let content = result.unwrap_or_else(|e| format!("Error: {e}"));
+                if !denied {
+                    steps(Step::Finished { ok, summary: view::summarize(&content), millis: started.elapsed().as_millis() });
+                }
                 // Limita el texto externo que se devuelve al contexto del modelo.
                 let content: String = content.chars().take(32_000).collect();
                 messages.push(json!({"role":"tool", "tool_name":name, "content":content}));
@@ -728,7 +796,9 @@ fn notify_terminal() {
     }
 }
 
+/// Pide un código nuevo antes de una acción. `action` puede tener varias líneas.
 fn consent(action: &str) -> bool {
+    use view::{AMBER, BOLD, RESET};
     // Un código impredecible impide aceptar una acción con texto pegado antes de verla.
     let mut random = [0u8; 8];
     let Ok(mut source) = std::fs::File::open("/dev/urandom") else {
@@ -739,10 +809,12 @@ fn consent(action: &str) -> bool {
     }
     let code: String = random.iter().map(|b| format!("{b:02x}")).collect();
     notify_terminal();
+    println!("    {AMBER}╭ Permiso necesario{RESET}");
+    for text in terminal_safe(action).lines() {
+        println!("    {AMBER}│{RESET} {text}");
+    }
     line(&format!(
-        "¿Permitir {}? Escribe {}: ",
-        terminal_safe(action),
-        code
+        "    {AMBER}╰{RESET} Escribe {BOLD}{code}{RESET} para permitir, o pulsa Intro para negar: "
     ))
     .is_ok_and(|s| s == code)
 }
@@ -764,31 +836,82 @@ fn parse_toggle(argument: &str, current: bool) -> Option<bool> {
 
 /// Lista los modelos y pide un número. Con un solo modelo no pregunta.
 fn pick_model(models: &[String]) -> Result<String, String> {
+    use view::{ACCENT, BOLD, DIM, RESET};
     if let [only] = models {
         return Ok(only.clone());
     }
-    println!("Modelos locales instalados:");
+    println!("\n  {BOLD}Modelos locales instalados{RESET}");
     for (index, name) in models.iter().enumerate() {
-        println!("  {}) {}", index + 1, terminal_safe(name));
+        println!("  {ACCENT}{}){RESET} {}", index + 1, terminal_safe(name));
     }
     loop {
-        let input = line("Elige un modelo (número): ").map_err(|e| e.to_string())?;
+        let input = line(&format!("  {DIM}Elige un modelo (número):{RESET} ")).map_err(|e| e.to_string())?;
         match input.trim().parse::<usize>() {
             Ok(n) if (1..=models.len()).contains(&n) => return Ok(models[n - 1].clone()),
-            _ => println!("Escribe un número entre 1 y {}.", models.len()),
+            _ => println!("  Escribe un número entre 1 y {}.", models.len()),
         }
     }
 }
 
 fn save_settings(path: &Path, settings: &Settings) {
     if let Err(error) = write_settings(path, settings) {
-        eprintln!("No se pudieron guardar los ajustes: {error}");
+        eprintln!("  {}✗{} No se pudieron guardar los ajustes: {error}", view::RED, view::RESET);
     }
+}
+
+/// Modelo y estado de los tres ajustes, con el número de herramientas de plugins.
+fn show_status(settings: &Settings, chat: &Chat) {
+    use view::{BOLD, DIM, RESET, switch};
+    let model = if settings.model.is_empty() { "sin elegir" } else { &settings.model };
+    let plugins = chat.plugin_tools().len();
+    let plugins_label = if settings.plugins && plugins > 0 { format!("plugins · {plugins} herramientas") } else { "plugins".to_owned() };
+    println!("  {DIM}modelo{RESET} {BOLD}{}{RESET}", terminal_safe(model));
+    println!("  {}   {}   {}", switch("internet", settings.web), switch("equipo", settings.equipment), switch("plugins", settings.plugins).replace("plugins", &plugins_label));
+}
+
+fn show_notes(notes: impl IntoIterator<Item = String>) {
+    for note in notes {
+        println!("  {}{}{}", view::DIM, terminal_safe(&note), view::RESET);
+    }
+}
+
+/// Aplica ajustes mostrando una rueda de espera si hay que arrancar servidores MCP.
+fn apply_settings(chat: &mut Chat, settings: Settings, quiet_without_servers: bool) -> Vec<String> {
+    let starting = settings.plugins && chat.servers.is_none() && mcp::load_config().is_ok_and(|c| !c.is_empty());
+    let spinner = starting.then(|| view::Spinner::start("Arrancando los plugins MCP"));
+    let notes = chat.apply(settings);
+    drop(spinner);
+    // Sin servidores configurados, el arranque no avisa: no hay nada que activar.
+    notes.into_iter().filter(|n| !(quiet_without_servers && n == NO_SERVERS)).collect()
+}
+
+/// Texto del permiso: qué hace la acción y, si procede, dónde.
+fn consent_text(workspace: &Path, name: &str, args: &Value) -> String {
+    let (label, detail) = view::describe(name, args);
+    let mut text = if detail.is_empty() { label } else { format!("{label}: {detail}") };
+    match name {
+        "create_file" => {
+            if let Some(path) = args["path"].as_str() {
+                text.push_str(&format!("\ndestino: {}", workspace.join(path).display()));
+            }
+        }
+        "reveal_workspace_item" => {
+            let target = args["path"].as_str().and_then(|p| workspace_item(workspace, Path::new(p)).ok());
+            text.push_str(&format!("\ndestino: {}", target.map_or_else(|| "ruta no válida".to_owned(), |p| p.display().to_string())));
+        }
+        _ => {
+            if let Some(server) = args["server"].as_str() {
+                text.push_str(&format!("\nservidor: {server} · herramienta {name}"));
+            }
+        }
+    }
+    text
 }
 
 /// Interfaz de terminal. Solo usa modelos ya instalados; cada acción pide permiso.
 /// Sin `model`, se usa el último elegido en esta terminal o se pregunta si hay varios.
 pub fn run_interactive(model: Option<&str>, counter_path: &Path) -> Result<(), String> {
+    use view::{ACCENT, AMBER, BOLD, DIM, GREEN, RED, RESET};
     let mut models = Chat::models()?;
     if models.is_empty() {
         return Err(
@@ -805,24 +928,18 @@ pub fn run_interactive(model: Option<&str>, counter_path: &Path) -> Result<(), S
     };
     let mut chat = Chat::new(chosen.clone());
     let mut current = Settings { model: chosen, ..saved };
-    if current.plugins && mcp::load_config().is_ok_and(|c| !c.is_empty()) {
-        println!("Arrancando los plugins MCP…");
-    }
-    for note in chat.apply(current.clone()) {
-        // Sin servidores configurados, el arranque no avisa: no hay nada que activar.
-        if note != NO_SERVERS {
-            println!("{}", terminal_safe(&note));
-        }
-    }
+    println!();
+    println!("  {ACCENT}●{RESET} {BOLD}Ollama{RESET}  {DIM}chat local · cada acción pide permiso{RESET}");
+    show_notes(apply_settings(&mut chat, current.clone(), true));
     current = chat.settings().clone();
     save_settings(&settings_file, &current);
     write_usage(counter_path, chat.usage)?;
-    println!("{}", terminal_safe(&current.summary()));
-    println!(
-        "Escribe tu mensaje. /ajustes, /modelo, /internet, /equipo, /plugins, /tokens, /descargar, /web URL, /abrir URL, /crear RUTA, /salir"
-    );
+    show_status(&current, &chat);
+    println!("  {DIM}/ajustes  /modelo  /internet  /equipo  /plugins  /salir{RESET}");
+    println!("  {DIM}/tokens  /descargar  /web URL  /abrir URL  /crear RUTA{RESET}\n");
+    let prompt = format!("{ACCENT}{BOLD}Tú ❯{RESET} ");
     loop {
-        let input = match line("Tú: ") {
+        let input = match line(&prompt) {
             Ok(input) => input,
             Err(error) if error.kind() == io::ErrorKind::UnexpectedEof => break,
             Err(error) => return Err(error.to_string()),
@@ -834,12 +951,11 @@ pub fn run_interactive(model: Option<&str>, counter_path: &Path) -> Result<(), S
             if !models.contains(&outside.model) {
                 outside.model = current.model.clone();
             }
-            for note in chat.apply(outside) {
-                println!("{}", terminal_safe(&note));
-            }
+            show_notes(apply_settings(&mut chat, outside, false));
             current = chat.settings().clone();
             save_settings(&settings_file, &current);
-            println!("Ajustes actualizados desde la barra: {}", terminal_safe(&current.summary()));
+            println!("  {DIM}Ajustes actualizados desde la barra{RESET}");
+            show_status(&current, &chat);
         }
         let (command, argument) = input.split_once(' ').unwrap_or((input.as_str(), ""));
         if command == "/salir" {
@@ -847,16 +963,16 @@ pub fn run_interactive(model: Option<&str>, counter_path: &Path) -> Result<(), S
         }
         if command == "/tokens" {
             println!(
-                "Tokens procesados: {} · generados: {}",
+                "  {DIM}Tokens procesados:{RESET} {} {DIM}· generados:{RESET} {}",
                 chat.usage.prompt, chat.usage.generated
             );
             continue;
         }
         if command == "/ajustes" {
-            println!("{}", terminal_safe(&current.summary()));
+            show_status(&current, &chat);
             let tools = chat.plugin_tools();
             if !tools.is_empty() {
-                println!("Herramientas de plugins: {}", terminal_safe(&tools.join(", ")));
+                println!("  {DIM}Herramientas de plugins:{RESET} {}", terminal_safe(&tools.join(", ")));
             }
             continue;
         }
@@ -867,7 +983,7 @@ pub fn run_interactive(model: Option<&str>, counter_path: &Path) -> Result<(), S
                 models = fresh;
             }
             let chosen = if models.len() == 1 {
-                println!("Solo hay un modelo instalado: {}", terminal_safe(&models[0]));
+                println!("  Solo hay un modelo instalado: {}", terminal_safe(&models[0]));
                 models[0].clone()
             } else {
                 pick_model(&models)?
@@ -876,7 +992,7 @@ pub fn run_interactive(model: Option<&str>, counter_path: &Path) -> Result<(), S
             chat.apply(current.clone());
             current = chat.settings().clone();
             save_settings(&settings_file, &current);
-            println!("{}", terminal_safe(&current.summary()));
+            show_status(&current, &chat);
             continue;
         }
         if matches!(command, "/internet" | "/equipo" | "/plugins") {
@@ -888,38 +1004,36 @@ pub fn run_interactive(model: Option<&str>, counter_path: &Path) -> Result<(), S
             match parse_toggle(argument, *field) {
                 Some(on) => *field = on,
                 None => {
-                    println!("Usa {command} on, {command} off o solo {command} para invertirlo.");
+                    println!("  Usa {command} on, {command} off o solo {command} para invertirlo.");
                     continue;
                 }
             }
-            for note in chat.apply(current.clone()) {
-                println!("{}", terminal_safe(&note));
-            }
+            show_notes(apply_settings(&mut chat, current.clone(), false));
             current = chat.settings().clone();
             save_settings(&settings_file, &current);
-            println!("{}", terminal_safe(&current.summary()));
+            show_status(&current, &chat);
             continue;
         }
         if input == "/descargar" {
             match chat.unload() {
-                Ok(()) => println!("Ollama ha recibido la petición de liberar el modelo."),
-                Err(e) => eprintln!("{}", terminal_safe(&e)),
+                Ok(()) => println!("  {GREEN}✓{RESET} Ollama ha recibido la petición de liberar el modelo."),
+                Err(e) => eprintln!("  {RED}✗{RESET} {}", terminal_safe(&e)),
             }
             continue;
         }
         if command == "/web" && !argument.is_empty() {
             let url = argument;
             if !current.web {
-                println!("Internet está desactivado en esta terminal. Usa /internet on.");
+                println!("  Internet está desactivado en esta terminal. Usa /internet on.");
             } else if consent(&format!(
-                "leer {}",
+                "Leer una página: {}",
                 url::Url::parse(url)
                     .map(|u| u.to_string())
                     .unwrap_or_else(|_| url.to_owned())
             )) {
                 match read_web(url) {
                     Ok(text) => println!("{}", terminal_safe(&text)),
-                    Err(e) => eprintln!("{}", terminal_safe(&e)),
+                    Err(e) => eprintln!("  {RED}✗{RESET} {}", terminal_safe(&e)),
                 }
             }
             continue;
@@ -930,23 +1044,23 @@ pub fn run_interactive(model: Option<&str>, counter_path: &Path) -> Result<(), S
                 .map(|u| u.to_string())
                 .unwrap_or_else(|_| url.to_owned());
             if !current.web {
-                println!("Internet está desactivado en esta terminal. Usa /internet on.");
-            } else if consent(&format!("abrir {shown} en el navegador"))
+                println!("  Internet está desactivado en esta terminal. Usa /internet on.");
+            } else if consent(&format!("Abrir en el navegador: {shown}"))
                 && let Err(error) = open_browser(url)
             {
-                eprintln!("{}", terminal_safe(&error));
+                eprintln!("  {RED}✗{RESET} {}", terminal_safe(&error));
             }
             continue;
         }
         if command == "/crear" && !argument.is_empty() {
             let path = argument;
             if !current.equipment {
-                println!("La manipulación del equipo está desactivada en esta terminal. Usa /equipo on.");
+                println!("  La manipulación del equipo está desactivada en esta terminal. Usa /equipo on.");
                 continue;
             }
-            let content = line("Contenido (una línea): ").map_err(|e| e.to_string())?;
+            let content = line("  Contenido (una línea): ").map_err(|e| e.to_string())?;
             if consent(&format!(
-                "crear {}",
+                "Crear un archivo: {}",
                 std::env::current_dir()
                     .unwrap_or_default()
                     .join(path)
@@ -956,8 +1070,8 @@ pub fn run_interactive(model: Option<&str>, counter_path: &Path) -> Result<(), S
                     .map_err(|e| e.to_string())
                     .and_then(|root| create_file(&root, Path::new(path), &content))
                 {
-                    Ok(()) => println!("Archivo creado."),
-                    Err(e) => eprintln!("{}", terminal_safe(&e)),
+                    Ok(()) => println!("  {GREEN}✓{RESET} Archivo creado."),
+                    Err(e) => eprintln!("  {RED}✗{RESET} {}", terminal_safe(&e)),
                 }
             }
             continue;
@@ -966,32 +1080,71 @@ pub fn run_interactive(model: Option<&str>, counter_path: &Path) -> Result<(), S
             continue;
         }
         let workspace = std::env::current_dir().map_err(|e| e.to_string())?;
-        let result = chat.send_with_consent(&input, &workspace, |name, args| {
-            let destination = if name == "create_file" {
-                args["path"]
-                    .as_str()
-                    .map(|p| format!(" con destino {}", workspace.join(p).display()))
-                    .unwrap_or_default()
-            } else if name == "reveal_workspace_item" {
-                args["path"]
-                    .as_str()
-                    .and_then(|p| workspace_item(&workspace, Path::new(p)).ok())
-                    .map(|p| format!(" con destino {}", p.display()))
-                    .unwrap_or_else(|| " (ruta no válida)".into())
-            } else {
-                String::new()
-            };
-            consent(&format!(
-                "la acción {name}{destination} con argumentos {}",
-                args
-            ))
-        });
+        let started = std::time::Instant::now();
+        let before = chat.usage;
+        let mut spinner: Option<view::Spinner> = None;
+        let mut tools_used = 0usize;
+        let mut stepped = false;
+        println!();
+        let result = chat.send_with_steps(
+            &input,
+            &workspace,
+            |name, args| consent(&consent_text(&workspace, name, args)),
+            |step| {
+                // Cada paso para y borra la rueda anterior antes de escribir.
+                spinner = None;
+                match step {
+                    Step::Thinking { round } => {
+                        spinner = Some(view::Spinner::start(if round == 1 { "Pensando" } else { "Analizando el resultado" }));
+                    }
+                    Step::Replied { .. } => {}
+                    Step::Tool { name, args } => {
+                        stepped = true;
+                        let (label, detail) = view::describe(&name, &args);
+                        println!("  {AMBER}▸{RESET} {BOLD}{label}{RESET}  {DIM}{detail}{RESET}");
+                    }
+                    Step::Denied => println!("    {RED}✗{RESET} Denegado"),
+                    Step::Running => spinner = Some(view::Spinner::start("Ejecutando")),
+                    Step::Finished { ok, summary, millis } => {
+                        tools_used += 1;
+                        let (mark, color) = if ok { ("✓", GREEN) } else { ("✗", RED) };
+                        let time = view::seconds(std::time::Duration::from_millis(millis as u64));
+                        println!("    {color}{mark}{RESET} {}  {DIM}· {time}{RESET}", terminal_safe(&summary));
+                    }
+                }
+            },
+        );
+        drop(spinner);
         if let Err(e) = write_usage(counter_path, chat.usage) {
-            eprintln!("No se pudieron guardar los tokens: {e}");
+            eprintln!("  {RED}✗{RESET} No se pudieron guardar los tokens: {e}");
         }
         match result {
-            Ok(answer) => println!("\n{}\n", terminal_safe(&answer)),
-            Err(e) => eprintln!("{}", terminal_safe(&e)),
+            Ok(answer) => {
+                // Con pasos mostrados, una línea en blanco los separa de la respuesta.
+                if stepped {
+                    println!();
+                }
+                println!("  {ACCENT}●{RESET} {BOLD}{}{RESET}", terminal_safe(&current.model));
+                let width = view::terminal_width().saturating_sub(4);
+                let lines = view::render_markdown(&answer, width);
+                if lines.is_empty() {
+                    println!("    {DIM}(sin respuesta){RESET}");
+                }
+                for text in lines {
+                    println!("{}", if text.is_empty() { String::new() } else { format!("    {text}") });
+                }
+                let (input_tokens, output_tokens) = (chat.usage.prompt - before.prompt, chat.usage.generated - before.generated);
+                let tools = match tools_used {
+                    0 => String::new(),
+                    1 => " · 1 herramienta".to_owned(),
+                    n => format!(" · {n} herramientas"),
+                };
+                println!(
+                    "\n  {DIM}↳ {} · {input_tokens} entrada · {output_tokens} salida{tools}{RESET}\n",
+                    view::seconds(started.elapsed())
+                );
+            }
+            Err(e) => eprintln!("\n  {RED}✗{RESET} {}\n", terminal_safe(&e)),
         }
         notify_terminal();
     }
@@ -1020,6 +1173,16 @@ mod tests {
         assert!(unload.is_ok(), "{unload:?}");
         assert!(chat.usage.generated > 0);
     }
+    #[test]
+    fn solo_se_admiten_direcciones_de_este_equipo() {
+        for ok in ["http://127.0.0.1:11435", "http://127.0.0.1:11434/", "http://localhost:9999"] {
+            assert!(is_local_base(ok), "{ok}");
+        }
+        for bad in ["http://192.168.1.5:11434", "https://127.0.0.1", "http://ejemplo.com", "http://127.0.0.1:1/ruta", "http://u:p@127.0.0.1", "http://[::1]:1", "x"] {
+            assert!(!is_local_base(bad), "{bad}");
+        }
+    }
+
     #[test]
     fn controla_aplicaciones_y_escapes() {
         assert!(open_application("/bin/sh").is_err());

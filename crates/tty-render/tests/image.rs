@@ -447,3 +447,24 @@ fn los_iconos_de_fuentes_nerd_no_desplazan_el_texto() {
         assert!(row(n) == first, "el texto de la fila {n} se ha movido por el icono");
     }
 }
+
+/// Pinta una conversación del chat guardada con la salida real (solo con `INEXOTTY_TRANSCRIPT`).
+#[test]
+fn captura_del_chat() {
+    let Some(path) = std::env::var_os("INEXOTTY_TRANSCRIPT") else { return };
+    let Some(mut gpu) = Gpu::new() else { return };
+    let text = std::fs::read_to_string(path).unwrap();
+    let mut engine = GhosttyEngine::new(Size { cols: 76, rows: 27 }, 100).unwrap();
+    engine.feed(text.as_bytes());
+    let mut frame = Frame::default();
+    engine.update(&mut frame);
+    let entries = [entry(1, "~", "qwen3:4b-agente", Some(Agent::Ollama), Some(State::Waiting), true)];
+    let rows = rows_with_actions(&entries);
+    let layout = Layout::compute(&Input { width: W as f32, height: H as f32, scale: SCALE, sidebar: 1.0, tabs: 1, fullscreen: false, rows: &rows, scroll: 0.0 });
+    let pane = Pane { id: 1, area: layout.content, frame: &frame, selected: None, marks: &[], focused: true, preedit: "", banner: None, link: &[], scroll: None };
+    let tabs = [TabLabel { title: "qwen3:4b-agente".into(), agent: Some(Agent::Ollama), attention: false }];
+    let side = SideView { filter: Filter::All, query: "", searching: false, pulse: 0.3 };
+    let scene = Scene { layout: &layout, panes: std::slice::from_ref(&pane), tabs: &tabs, active_tab: 0, highlight: layout.tabs[0], hover: Hover::default(), sidebar: side, palette: None, usage: None, menu: None, fade: 0.0 };
+    let name = std::path::Path::new(&std::env::var_os("INEXOTTY_TRANSCRIPT").unwrap()).file_stem().unwrap().to_string_lossy().into_owned();
+    gpu.draw(&scene, &name);
+}

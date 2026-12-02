@@ -8,6 +8,7 @@
 - **Ajustes de cada terminal de chat:** internet, manipulación del equipo y plugins (servidores MCP), cada uno encendido o apagado, y cambio de modelo. Se cambian con el botón ⋯ de la sesión en la barra o escribiendo `/internet`, `/equipo` y `/plugins`; se aplican al siguiente mensaje y siguen pidiendo permiso para cada acción.
 - **Búsqueda en internet** (`search_web`): consulta Wikipedia y las respuestas instantáneas de DuckDuckGo por direcciones fijas HTTPS.
 - **Plugins MCP** (stdio, protocolo 2025-11-25) desde `~/.config/inexotty/mcp.json`, con el formato `mcpServers` habitual. Los tres ajustes empiezan activos; los servidores arrancan solo si hay alguno configurado, y cada llamada muestra el servidor y pide un código nuevo.
+- **Chat más visual y con los pasos a la vista:** muestra qué hace el modelo (pensando, herramienta propuesta, permiso en recuadro, resultado con su tiempo), con rueda de espera, Markdown con formato (negritas, listas, enlaces, código) ajustado al ancho de la terminal y un resumen por respuesta (tiempo, tokens y herramientas).
 - **Barra lateral:** cada sesión tiene ⋯ (ajustes, renombrar, consumo, cerrar) y × para cerrarla. «Liberar RAM de Ollama» es una sola fila y solo aparece con modelos cargados. Se retira la lista de modelos de la barra.
 - **Consumo con gráficos y datos:** tarjetas con valor y curva reciente (CPU, memoria, modelos en RAM, tokens), barras de reparto de tokens por agente y de cuota, y debajo las filas exactas y el historial.
 
@@ -23,7 +24,7 @@
 
 **Archivos y pruebas**
 
-- `crates/tty-assistant/src/{lib,mcp,settings}.rs`, `crates/tty-core/src/{agents,chrome,palette}.rs`, `crates/tty-render/src/{panels,ui,lib}.rs`, `crates/tty-app/src/{window,usage_view,main}.rs`. Pruebas nuevas de ajustes, cliente MCP, geometría, gráficos, menú y alineación de iconos.
+- `crates/tty-assistant/src/{lib,mcp,settings,view}.rs`, `crates/tty-core/src/{agents,chrome,palette}.rs`, `crates/tty-render/src/{panels,ui,lib}.rs`, `crates/tty-app/src/{window,usage_view,main}.rs`. Pruebas nuevas de ajustes, cliente MCP, geometría, gráficos, menú y alineación de iconos.
 
 ## v0.19 — 2026-12-01
 
