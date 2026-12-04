@@ -1,5 +1,10 @@
 # Historial de iNexoTTY
 
+## v0.22 — sin publicar
+
+**Añadido**
+- **Ir a la sesión que te necesita** (⇧⌘A y paleta): salta primero a las que pidieron atención y después a los agentes quietos, la que más lleva esperando primero.
+
 ## v0.21 — 2026-12-04
 
 **Afecta a macOS**

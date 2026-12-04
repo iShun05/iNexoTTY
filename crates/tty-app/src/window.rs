@@ -1571,6 +1571,22 @@ impl App {
     }
 
     /// Cambia a la pestaña del panel y le da el foco.
+    /// Salta a la siguiente sesión que espera al usuario, si hay alguna.
+    fn go_to_pending(&mut self) {
+        // Con la barra oculta no hay sondeo: se mira el estado al pedirlo.
+        self.poll_agents();
+        let waiting: Vec<_> = self
+            .panes
+            .iter()
+            .filter(|(_, p)| p.attention || p.agent_state == Some(AgentState::Waiting))
+            .map(|(&id, p)| (id, p.attention, p.since))
+            .collect();
+        match agents::next_pending(&waiting, self.workspace.focused()) {
+            Some(id) => self.go_to(id),
+            None => self.notify("Ninguna otra sesión te está esperando"),
+        }
+    }
+
     fn go_to(&mut self, id: PaneId) {
         self.refocus(|w, _| {
             if let Some(index) = w.tabs.iter().position(|t| t.panes().contains(&id)) {
@@ -1772,6 +1788,7 @@ impl App {
                 }
             }
             Action::ShowUsage => self.show_usage(),
+            Action::NextPending => self.go_to_pending(),
             Action::RenameTab => self.start_rename(self.workspace.active),
             Action::MoveTabLeft | Action::MoveTabRight => {
                 let from = self.workspace.active;
@@ -1936,6 +1953,7 @@ impl App {
         Some(match keys::character(&event.key_without_modifiers()).map(|c| c.to_ascii_lowercase()) {
             Some('f') => Some(Action::Search),
             Some('b') => Some(Action::ToggleSidebar),
+            Some('a') if shift => Some(Action::NextPending),
             Some('t') => Some(Action::NewTab),
             Some('d') if shift => Some(Action::SplitDown),
             Some('d') => Some(Action::SplitRight),

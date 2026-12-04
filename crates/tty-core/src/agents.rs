@@ -233,6 +233,16 @@ pub struct MeterRow {
     pub points: Vec<u32>,
 }
 
+/// Siguiente sesión que espera al usuario. Primero las que pidieron atención y después los
+/// agentes quietos; en cada grupo, la que más lleva esperando. `waiting` trae el panel, si
+/// pidió atención y desde cuándo espera. Si el foco ya está en la cola, se pasa a la que sigue.
+pub fn next_pending(waiting: &[(PaneId, bool, Instant)], focused: Option<PaneId>) -> Option<PaneId> {
+    let mut queue = waiting.to_vec();
+    queue.sort_by_key(|&(_, attention, since)| (!attention, since));
+    let start = queue.iter().position(|q| Some(q.0) == focused).map_or(0, |at| at + 1);
+    queue.iter().cycle().skip(start).take(queue.len()).map(|q| q.0).find(|&id| Some(id) != focused)
+}
+
 /// Contenido de la barra: cabecera, sesiones por proyecto y agentes que se pueden abrir.
 pub fn sidebar_rows(entries: &[Entry], filter: Filter, query: &str, installed: &[Agent], dossiers: &[Dossier]) -> Vec<Row> {
     let counts = Filter::ALL.map(|f| entries.iter().filter(|e| f.accepts(e)).count());
@@ -278,6 +288,20 @@ mod tests {
 
     fn argv(parts: &[&str]) -> Vec<String> {
         parts.iter().map(|p| (*p).to_owned()).collect()
+    }
+
+    #[test]
+    fn salta_primero_a_quien_pide_atencion_y_lleva_mas_tiempo() {
+        let start = Instant::now();
+        let at = |s| start + Duration::from_secs(s);
+        let (quiet, late, early) = (1, 2, 3);
+        let waiting = [(quiet, false, at(0)), (late, true, at(9)), (early, true, at(5))];
+        assert_eq!(next_pending(&waiting, None), Some(early));
+        assert_eq!(next_pending(&waiting, Some(early)), Some(late));
+        assert_eq!(next_pending(&waiting, Some(late)), Some(quiet));
+        assert_eq!(next_pending(&waiting, Some(quiet)), Some(early));
+        assert_eq!(next_pending(&waiting[..1], Some(quiet)), None, "no hay otra a la que ir");
+        assert_eq!(next_pending(&[], None), None);
     }
 
     #[test]

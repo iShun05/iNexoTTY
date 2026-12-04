@@ -84,6 +84,7 @@ La búsqueda reconoce frases partidas por el ancho del panel. Si hay un programa
 | Atajo | Acción |
 |---|---|
 | ⇧⌘P | paleta de órdenes |
+| ⇧⌘A | ir a la siguiente sesión que te necesita |
 | ⌘ + clic | abrir enlace o mostrar archivo |
 | ⌘B | barra de sesiones |
 | ⌘F | buscar (⏎ anterior, ⇧⏎ siguiente, Esc salir) |
