@@ -1,6 +1,6 @@
 # Historial de iNexoTTY
 
-## v0.23 — sin publicar
+## v0.23 — 2026-12-04
 
 **Afecta a macOS**
 
@@ -11,6 +11,12 @@
 
 **Mejorado**
 - **Ampliar un panel** hace una transición y recuerda cómo volver.
+
+**Límites conocidos**
+- Las funciones nuevas tienen pruebas automáticas o de compilación, pero no se han probado a mano en la ventana.
+
+**Archivos y pruebas**
+- `crates/tty-core/src/{signals,session,palette}.rs`, `crates/tty-app/src/window.rs`. Pruebas y clippy sin fallos, incluida una orden real de más de 10 s en un PTY.
 
 ## v0.22 — 2026-12-04
 

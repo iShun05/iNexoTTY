@@ -3,7 +3,7 @@
 <p align="center">Terminal nativa, rápida y modular, escrita en Rust, con libghostty-vt y dibujo por GPU.</p>
 <p align="center">[iNexo](https://github.com/iShun05/Nexo) · **iNexoTTY** · [iRelevo](https://github.com/iShun05/iRelevo)</p>
 <p align="center"><img src="docs/captura.png" width="900" alt="iNexoTTY con datos de ejemplo"></p>
-**Versión actual:** v0.22 · **Plataforma publicada:** macOS 13 o posterior, Apple Silicon (probada en macOS 27.2.1). Linux y Windows llegan en la fase 2.
+**Versión actual:** v0.23 · **Plataforma publicada:** macOS 13 o posterior, Apple Silicon (probada en macOS 27.2.1). Linux y Windows llegan en la fase 2.
 
 ## Descargar e instalar
 1. Descarga [iNexoTTY.zip](https://github.com/iShun05/iNexoTTY/releases/latest/download/iNexoTTY.zip).
@@ -174,7 +174,8 @@ Con `INEXOTTY_SIGN_IDENTITY` se firma con tu certificado; sin ella, de forma loc
 ## Versiones y código fuente
 | Versión | Fecha | Cambios | Código |
 |---|---|---|---|
-| [`v0.22`](https://github.com/iShun05/iNexoTTY/releases/tag/v0.22) **(actual)** | 2026-12-04 | Saltar a quien te necesita, ampliar paneles y mejor chat local | [Ver código](https://github.com/iShun05/iNexoTTY/tree/v0.22) · [ZIP](https://github.com/iShun05/iNexoTTY/archive/refs/tags/v0.22.zip) |
+| [`v0.23`](https://github.com/iShun05/iNexoTTY/releases/tag/v0.23) **(actual)** | 2026-12-04 | Aviso de órdenes largas, reabrir lo cerrado y carpeta del panel | [Ver código](https://github.com/iShun05/iNexoTTY/tree/v0.23) · [ZIP](https://github.com/iShun05/iNexoTTY/archive/refs/tags/v0.23.zip) |
+| [`v0.22`](https://github.com/iShun05/iNexoTTY/releases/tag/v0.22) | 2026-12-04 | Saltar a quien te necesita, ampliar paneles y mejor chat local | [Ver código](https://github.com/iShun05/iNexoTTY/tree/v0.22) · [ZIP](https://github.com/iShun05/iNexoTTY/archive/refs/tags/v0.22.zip) |
 | [`v0.21`](https://github.com/iShun05/iNexoTTY/releases/tag/v0.21) | 2026-12-04 | Más contexto para los modelos locales | [Ver código](https://github.com/iShun05/iNexoTTY/tree/v0.21) · [ZIP](https://github.com/iShun05/iNexoTTY/archive/refs/tags/v0.21.zip) |
 | [`v0.20`](https://github.com/iShun05/iNexoTTY/releases/tag/v0.20) | 2026-12-04 | Ollama como agente, ajustes por terminal y consumo con gráficos | [Ver código](https://github.com/iShun05/iNexoTTY/tree/v0.20) · [ZIP](https://github.com/iShun05/iNexoTTY/archive/refs/tags/v0.20.zip) |
 | [`v0.19`](https://github.com/iShun05/iNexoTTY/releases/tag/v0.19) | 2026-12-01 | Pestañas, barra lateral y consumo más legibles | [Ver código](https://github.com/iShun05/iNexoTTY/tree/v0.19) · [ZIP](https://github.com/iShun05/iNexoTTY/archive/refs/tags/v0.19.zip) |
