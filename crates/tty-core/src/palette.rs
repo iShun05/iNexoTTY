@@ -36,10 +36,13 @@ pub enum Action {
     ShowUsage,
     NextPending,
     ToggleMaximize,
+    ReopenTab,
+    RevealFolder,
+    CopyFolder,
 }
 
 /// Orden, nombre visible y atajo de macOS.
-pub const ACTIONS: [(Action, &str, &str); 34] = [
+pub const ACTIONS: [(Action, &str, &str); 37] = [
     (Action::NewTab, "Nueva pestaña", "⌘T"),
     (Action::SplitRight, "Dividir a la derecha", "⌘D"),
     (Action::SplitDown, "Dividir abajo", "⇧⌘D"),
@@ -74,6 +77,9 @@ pub const ACTIONS: [(Action, &str, &str); 34] = [
     (Action::ShowUsage, "Uso de agentes (tokens y cuota)", ""),
     (Action::NextPending, "Ir a la sesión que te necesita", "⇧⌘A"),
     (Action::ToggleMaximize, "Ampliar o restaurar el panel", "⇧⌘⏎"),
+    (Action::ReopenTab, "Reabrir lo último cerrado", "⇧⌘T"),
+    (Action::RevealFolder, "Mostrar la carpeta del panel en Finder", ""),
+    (Action::CopyFolder, "Copiar la ruta de la carpeta del panel", ""),
 ];
 
 /// Minúsculas sin tildes, para que «pestana» encuentre «Pestaña».
@@ -155,7 +161,7 @@ mod tests {
     fn seleccion_circular_y_reinicio() {
         let mut p = Palette::default();
         p.step(-1);
-        assert_eq!(p.chosen(), Some(Action::ToggleMaximize));
+        assert_eq!(p.chosen(), Some(Action::CopyFolder));
         p.edit(|q| q.push('c'));
         assert_eq!(p.selected, 0);
     }

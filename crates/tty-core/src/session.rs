@@ -129,6 +129,7 @@ impl Session {
             search: None,
             last_output: None,
             signals: Scanner::default(),
+            command_since: None,
             alerts: 0,
             notice: None,
             wake,
@@ -253,6 +254,22 @@ fn local_path(value: &str) -> Option<PathBuf> {
     path.is_absolute().then_some(path)
 }
 
+/// Una orden más corta no avisa: se estaba mirando.
+const LONG_COMMAND: Duration = Duration::from_secs(10);
+
+/// Texto del aviso al terminar una orden larga.
+fn finished_notice(elapsed: Duration) -> Option<String> {
+    (elapsed >= LONG_COMMAND).then(|| {
+        let s = elapsed.as_secs();
+        let time = match s {
+            0..60 => format!("{s} s"),
+            60..3600 => format!("{} min {} s", s / 60, s % 60),
+            _ => format!("{} h {} min", s / 3600, s % 3600 / 60),
+        };
+        format!("Orden terminada ({time})")
+    })
+}
+
 struct Worker<W> {
     pty: Pty,
     output: Receiver<Vec<u8>>,
@@ -263,6 +280,8 @@ struct Worker<W> {
     search: Option<Search>,
     last_output: Option<Instant>,
     signals: Scanner,
+    /// Desde cuándo corre la orden que marcó la shell.
+    command_since: Option<Instant>,
     alerts: u64,
     notice: Option<String>,
     wake: W,
@@ -378,11 +397,20 @@ impl<W: Fn()> Worker<W> {
         let mut found = Vec::new();
         self.signals.feed(bytes, &mut found);
         for signal in found {
-            self.alerts += 1;
-            self.notice = match signal {
+            let notice = match signal {
                 Signal::Notice(text) => Some(text),
                 Signal::Bell => None,
+                Signal::CommandStart => {
+                    self.command_since = Some(Instant::now());
+                    continue;
+                }
+                Signal::CommandEnd => match self.command_since.take().and_then(|since| finished_notice(since.elapsed())) {
+                    Some(text) => Some(text),
+                    None => continue,
+                },
             };
+            self.alerts += 1;
+            self.notice = notice;
         }
         engine.feed(bytes);
         let replies = engine.take_replies();
@@ -464,5 +492,18 @@ mod tests {
         assert_eq!(local_path("file://soloequipo"), None);
         assert_eq!(local_path("relativa"), None);
         assert_eq!(local_path("%ff/x"), None);
+    }
+}
+
+#[cfg(test)]
+mod notice_tests {
+    use super::*;
+
+    #[test]
+    fn solo_avisan_las_ordenes_largas() {
+        assert_eq!(finished_notice(Duration::from_secs(9)), None);
+        assert_eq!(finished_notice(Duration::from_secs(45)).as_deref(), Some("Orden terminada (45 s)"));
+        assert_eq!(finished_notice(Duration::from_secs(125)).as_deref(), Some("Orden terminada (2 min 5 s)"));
+        assert_eq!(finished_notice(Duration::from_secs(3720)).as_deref(), Some("Orden terminada (1 h 2 min)"));
     }
 }

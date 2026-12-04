@@ -17,6 +17,8 @@
 - Líneas de caja y bloques dibujados por la app, sin huecos con cualquier fuente.
 - Búsqueda en el historial sin distinguir mayúsculas ni tildes.
 - Salto entre órdenes (necesita la integración de la shell) y cinco temas sobre negro.
+- Si una orden tarda 10 s o más y no la estás mirando, su panel avisa al terminar (con la integración de zsh).
+- En la paleta: mostrar en Finder o copiar la carpeta del panel.
 - Pide confirmación antes de cerrar si hay un programa en marcha.
 - ⌘ + clic abre direcciones `http`, `https` y `mailto` y carpetas; los archivos se muestran en el Finder (nunca se ejecutan).
 - Arrastra archivos a un panel para escribir su ruta ya escapada.
@@ -86,6 +88,7 @@ La búsqueda reconoce frases partidas por el ancho del panel. Si hay un programa
 | ⇧⌘P | paleta de órdenes |
 | ⇧⌘A | ir a la siguiente sesión que te necesita |
 | ⇧⌘⏎ | ampliar el panel o restaurar el reparto |
+| ⇧⌘T | reabrir la carpeta de lo último cerrado |
 | ⌘ + clic | abrir enlace o mostrar archivo |
 | ⌘B | barra de sesiones |
 | ⌘F | buscar (⏎ anterior, ⇧⏎ siguiente, Esc salir) |

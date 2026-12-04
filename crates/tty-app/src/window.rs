@@ -190,6 +190,8 @@ impl Default for Motion {
 }
 
 pub struct App {
+    /// Carpetas de los paneles cerrados, la última al final, para reabrirlos.
+    closed: Vec<PathBuf>,
     started: Instant,
     /// Modo de medición: sale tras el primer fotograma con texto.
     bench: bool,
@@ -368,6 +370,7 @@ impl App {
             models_pending: false,
             dossiers: Vec::new(),
             dossiers_at: None,
+            closed: Vec::new(),
             _requests: None,
             #[cfg(target_os = "macos")]
             hotkey: Default::default(),
@@ -1111,6 +1114,14 @@ impl App {
     }
 
     fn remove_pane(&mut self, event_loop: &ActiveEventLoop, id: PaneId) {
+        if let Some(pane) = self.panes.get(&id).filter(|p| p.local_model.is_none())
+            && let Some(dir) = pane.status.cwd.clone().or_else(|| pane.start_dir.clone())
+        {
+            self.closed.push(dir);
+            if self.closed.len() > 10 {
+                self.closed.remove(0);
+            }
+        }
         let closed = self.workspace.close(id);
         if self.menu.is_some_and(|(pane, _)| pane == id) {
             self.menu = None;
@@ -1571,6 +1582,53 @@ impl App {
     }
 
     /// Cambia a la pestaña del panel y le da el foco.
+    /// Abre en una pestaña nueva la carpeta del último panel cerrado. Los programas no se recuperan.
+    fn reopen_closed(&mut self) {
+        let Some(dir) = self.closed.pop() else {
+            self.notify("No hay nada cerrado que reabrir");
+            return;
+        };
+        let id = self.workspace.new_tab();
+        match self.spawn_pane(id, Some(dir)) {
+            Ok(()) => {
+                self.report_focus_change();
+                self.relayout();
+            }
+            Err(error) => {
+                self.workspace.close(id);
+                self.notify(format!("No se pudo reabrir: {error}"));
+                self.relayout();
+            }
+        }
+    }
+
+    fn focused_folder(&self) -> Option<PathBuf> {
+        self.focused_pane().and_then(|p| p.status.cwd.clone().or_else(|| p.start_dir.clone()))
+    }
+
+    fn reveal_folder(&mut self) {
+        let Some(dir) = self.focused_folder().filter(|d| d.is_dir()) else {
+            self.notify("No se conoce la carpeta de este panel");
+            return;
+        };
+        // Solo carpetas: `open` no ejecuta nada dentro de ellas.
+        let opener = if cfg!(target_os = "macos") { "/usr/bin/open" } else { "xdg-open" };
+        if let Err(error) = std::process::Command::new(opener).arg(dir).spawn() {
+            self.notify(format!("No se pudo abrir la carpeta: {error}"));
+        }
+    }
+
+    fn copy_folder(&mut self) {
+        let Some(path) = self.focused_folder().map(|d| d.display().to_string()) else {
+            self.notify("No se conoce la carpeta de este panel");
+            return;
+        };
+        match arboard::Clipboard::new().and_then(|mut c| c.set_text(path)) {
+            Ok(()) => self.notify("Ruta copiada"),
+            Err(error) => self.notify(format!("No se pudo copiar: {error}")),
+        }
+    }
+
     /// Salta a la siguiente sesión que espera al usuario, si hay alguna.
     fn go_to_pending(&mut self) {
         // Con la barra oculta no hay sondeo: se mira el estado al pedirlo.
@@ -1789,8 +1847,20 @@ impl App {
             }
             Action::ShowUsage => self.show_usage(),
             Action::NextPending => self.go_to_pending(),
+            Action::ReopenTab => self.reopen_closed(),
+            Action::RevealFolder => self.reveal_folder(),
+            Action::CopyFolder => self.copy_folder(),
             Action::ToggleMaximize => {
-                self.workspace.toggle_zoom();
+                let zoomed = self.workspace.toggle_zoom();
+                let duration = self.duration(TAB_TIME);
+                if !duration.is_zero() {
+                    // El mismo velo que al cambiar de pestaña.
+                    self.motion.fade = Tween::still(0.9);
+                    self.motion.fade.go(0.0, duration, Instant::now());
+                }
+                if zoomed {
+                    self.notify("Panel ampliado · ⇧⌘⏎ para volver");
+                }
                 self.relayout();
             }
             Action::RenameTab => self.start_rename(self.workspace.active),
@@ -1959,6 +2029,7 @@ impl App {
             Some('f') => Some(Action::Search),
             Some('b') => Some(Action::ToggleSidebar),
             Some('a') if shift => Some(Action::NextPending),
+            Some('t') if shift => Some(Action::ReopenTab),
             Some('t') => Some(Action::NewTab),
             Some('d') if shift => Some(Action::SplitDown),
             Some('d') => Some(Action::SplitRight),

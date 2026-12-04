@@ -1,5 +1,17 @@
 # Historial de iNexoTTY
 
+## v0.23 — sin publicar
+
+**Afecta a macOS**
+
+**Añadido**
+- **Aviso al terminar una orden larga** (10 s o más) en un panel que no estás mirando, con lo que tardó. Necesita la integración de zsh.
+- **Reabrir lo último cerrado** (⇧⌘T): abre su carpeta en una pestaña nueva.
+- **Carpeta del panel** en la paleta: mostrar en Finder y copiar la ruta.
+
+**Mejorado**
+- **Ampliar un panel** hace una transición y recuerda cómo volver.
+
 ## v0.22 — 2026-12-04
 
 **Añadido**

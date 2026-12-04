@@ -9,6 +9,9 @@ pub enum Signal {
     Bell,
     /// OSC 9 (iTerm2) u OSC 777 `notify`.
     Notice(String),
+    /// La shell empezó a ejecutar una orden (OSC 133;C) o volvió al prompt (133;D).
+    CommandStart,
+    CommandEnd,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -73,6 +76,12 @@ impl Scanner {
 
 fn notice(command: &[u8]) -> Option<Signal> {
     let text = String::from_utf8_lossy(command);
+    if text == "133;C" || text.starts_with("133;C;") {
+        return Some(Signal::CommandStart);
+    }
+    if text == "133;D" || text.starts_with("133;D;") {
+        return Some(Signal::CommandEnd);
+    }
     let message = if let Some(rest) = text.strip_prefix("9;") {
         // «9;4;…» es una barra de progreso, no un aviso.
         let progress = rest == "4" || rest.starts_with("4;");
@@ -104,6 +113,12 @@ mod tests {
         assert_eq!(scan(&[b"\x1b]2;a\x1b", b"\\\x07"]), vec![Signal::Bell]);
         assert_eq!(scan(&[b"\x1bPdatos\x07mas\x1b\\"]), vec![]);
         assert_eq!(scan(&[b"\x1b[1;31m\x07"]), vec![Signal::Bell]);
+    }
+
+    #[test]
+    fn marcas_de_orden_de_la_shell() {
+        let marks = scan(&[b"\x1b]133;C\x07salida\x1b]133;D;1\x1b\\\x1b]133;A\x07"]);
+        assert_eq!(marks, vec![Signal::CommandStart, Signal::CommandEnd]);
     }
 
     #[test]
