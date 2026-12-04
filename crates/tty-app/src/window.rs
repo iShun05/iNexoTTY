@@ -651,12 +651,21 @@ impl App {
         }
     }
 
-    fn open_target(&self, target: &Target) {
+    fn open_target(&mut self, target: &Target) {
+        if let Target::Value(kind, text) = target {
+            let verb = if matches!(*kind, "IP" | "MAC") { "copiada" } else { "copiado" };
+            match arboard::Clipboard::new().and_then(|mut c| c.set_text(text.clone())) {
+                Ok(()) => self.notify(format!("{kind} {verb}: {text}")),
+                Err(error) => self.notify(format!("No se pudo copiar: {error}")),
+            }
+            return;
+        }
         let mut command = std::process::Command::new("/usr/bin/open");
         match target {
             Target::Web(url) => command.arg(url),
             Target::Path(path) if links::opens_directly(path) => command.arg(path),
             Target::Path(path) => command.arg("-R").arg(path),
+            Target::Value(..) => return,
         };
         match command.spawn() {
             // Se recoge el proceso para no dejarlo pendiente.

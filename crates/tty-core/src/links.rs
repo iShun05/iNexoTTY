@@ -11,6 +11,38 @@ pub enum Target {
     Web(String),
     /// Ruta que existe en este equipo.
     Path(PathBuf),
+    /// Dato que se copia al pulsarlo: IP, hash, CVE o MAC, con su nombre.
+    Value(&'static str, String),
+}
+
+/// Reconoce datos habituales en laboratorios de seguridad.
+pub fn value_kind(text: &str) -> Option<&'static str> {
+    let ipv4 = |t: &str| {
+        let parts: Vec<&str> = t.split('.').collect();
+        parts.len() == 4 && parts.iter().all(|p| !p.is_empty() && p.len() <= 3 && p.bytes().all(|b| b.is_ascii_digit()) && p.parse::<u16>().is_ok_and(|n| n <= 255))
+    };
+    let (host, suffix) = text.split_once([':', '/']).unwrap_or((text, ""));
+    if ipv4(host) && suffix.bytes().all(|b| b.is_ascii_digit()) && suffix.len() <= 5 {
+        return Some("IP");
+    }
+    let hex = |t: &str| t.bytes().all(|b| b.is_ascii_hexdigit());
+    if let Some(rest) = text.strip_prefix("CVE-").or_else(|| text.strip_prefix("cve-"))
+        && let Some((year, number)) = rest.split_once('-')
+        && year.len() == 4
+        && (4..=7).contains(&number.len())
+        && (year.to_owned() + number).bytes().all(|b| b.is_ascii_digit())
+    {
+        return Some("CVE");
+    }
+    let mac: Vec<&str> = text.split([':', '-']).collect();
+    if mac.len() == 6 && mac.iter().all(|p| p.len() == 2 && hex(p)) {
+        return Some("MAC");
+    }
+    // Hashes: MD5, SHA-1, SHA-256 y SHA-512; con alguna letra, para no confundir números.
+    if matches!(text.len(), 32 | 40 | 64 | 128) && hex(text) && text.bytes().any(|b| b.is_ascii_alphabetic()) {
+        return Some("Hash");
+    }
+    None
 }
 
 /// Enlace encontrado: su destino y las celdas que ocupa (fila, primera y última columna).
@@ -118,7 +150,11 @@ pub fn link_at(frame: &Frame, row: u16, col: u16, cwd: Option<&Path>, home: &Pat
             let from = word.iter().position(|c| !matches!(c, '(' | '[' | '{')).unwrap_or(0);
             let len = trim_end(&word[from..]);
             let candidate: String = word[from..from + len].iter().collect();
-            (from..from + len, Target::Path(local(&candidate, cwd, home)?))
+            let target = match local(&candidate, cwd, home) {
+                Some(path) => Target::Path(path),
+                None => Target::Value(value_kind(&candidate)?, candidate),
+            };
+            (from..from + len, target)
         }
     };
     if !from.contains(&(at - start)) {
@@ -177,8 +213,24 @@ mod tests {
     fn web(frame: &Frame, row: u16, col: u16) -> Option<String> {
         match link_at(frame, row, col, None, Path::new("/"))?.target {
             Target::Web(url) => Some(url),
-            Target::Path(_) => None,
+            Target::Path(_) | Target::Value(..) => None,
         }
+    }
+
+    #[test]
+    fn reconoce_datos_de_laboratorio() {
+        for (text, kind) in [("10.10.14.7", "IP"), ("192.168.1.1:8080", "IP"), ("10.0.0.0/24", "IP"), ("CVE-2021-44228", "CVE"),
+            ("5f4dcc3b5aa765d61d8327deb882cf99", "Hash"), ("aa:bb:cc:dd:ee:0f", "MAC"),
+            ("e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855", "Hash")] {
+            assert_eq!(value_kind(text), Some(kind), "{text}");
+        }
+        for text in ["1.2.3", "300.1.1.1", "v1.2.3.4", "12345678901234567890123456789012", "CVE-21-1", "hola", "10.0.0.1:abc"] {
+            assert_eq!(value_kind(text), None, "{text}");
+        }
+        let f = frame(&[("host 10.10.14.7 abierto", false)]);
+        let found = link_at(&f, 0, 7, None, Path::new("/")).unwrap();
+        assert_eq!(found.target, Target::Value("IP", "10.10.14.7".into()));
+        assert_eq!(found.cells, vec![(0, 5, 14)]);
     }
 
     #[test]
