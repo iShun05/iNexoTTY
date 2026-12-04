@@ -39,10 +39,12 @@ pub enum Action {
     ReopenTab,
     RevealFolder,
     CopyFolder,
+    Broadcast,
+    Record,
 }
 
 /// Orden, nombre visible y atajo de macOS.
-pub const ACTIONS: [(Action, &str, &str); 37] = [
+pub const ACTIONS: [(Action, &str, &str); 39] = [
     (Action::NewTab, "Nueva pestaña", "⌘T"),
     (Action::SplitRight, "Dividir a la derecha", "⌘D"),
     (Action::SplitDown, "Dividir abajo", "⇧⌘D"),
@@ -80,6 +82,8 @@ pub const ACTIONS: [(Action, &str, &str); 37] = [
     (Action::ReopenTab, "Reabrir lo último cerrado", "⇧⌘T"),
     (Action::RevealFolder, "Mostrar la carpeta del panel en Finder", ""),
     (Action::CopyFolder, "Copiar la ruta de la carpeta del panel", ""),
+    (Action::Broadcast, "Escribir en todos los paneles de la pestaña", "⇧⌘I"),
+    (Action::Record, "Grabar el panel en un archivo de texto", "⇧⌘R"),
 ];
 
 /// Minúsculas sin tildes, para que «pestana» encuentre «Pestaña».
@@ -148,7 +152,7 @@ mod tests {
         assert_eq!(p.matches().len(), ACTIONS.len());
         p.edit(|q| q.push_str("PESTANA"));
         assert_eq!(p.chosen(), Some(Action::NewTab));
-        assert_eq!(p.matches().len(), 6, "las tres nuevas también dicen pestaña");
+        assert_eq!(p.matches().len(), 7, "también las que hablan de la pestaña");
         p.edit(|q| *q = "dvab".into());
         assert_eq!(p.chosen(), Some(Action::SplitDown));
         p.edit(|q| *q = "zzz".into());
@@ -161,7 +165,7 @@ mod tests {
     fn seleccion_circular_y_reinicio() {
         let mut p = Palette::default();
         p.step(-1);
-        assert_eq!(p.chosen(), Some(Action::CopyFolder));
+        assert_eq!(p.chosen(), Some(Action::Record));
         p.edit(|q| q.push('c'));
         assert_eq!(p.selected, 0);
     }

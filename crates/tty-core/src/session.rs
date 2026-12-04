@@ -61,6 +61,8 @@ enum Request {
     Busy(mpsc::Sender<bool>),
     Foreground(mpsc::Sender<Option<Vec<String>>>),
     Text(mpsc::Sender<String>),
+    /// Empieza a grabar en un archivo nuevo, o deja de grabar con `None`.
+    Record(Option<(std::path::PathBuf, String)>, mpsc::Sender<Result<(), String>>),
 }
 
 #[derive(Default)]
@@ -129,6 +131,7 @@ impl Session {
             search: None,
             last_output: None,
             signals: Scanner::default(),
+            recorder: None,
             command_since: None,
             alerts: 0,
             notice: None,
@@ -191,6 +194,13 @@ impl Session {
         let (sender, receiver) = mpsc::channel();
         self.requests.send(Request::Text(sender)).ok()?;
         receiver.recv_timeout(Duration::from_secs(2)).ok()
+    }
+
+    /// Graba lo que escribe el programa en un archivo nuevo de texto, o deja de grabar.
+    pub fn record(&self, target: Option<(std::path::PathBuf, String)>) -> Result<(), String> {
+        let (sender, receiver) = mpsc::channel();
+        self.requests.send(Request::Record(target, sender)).map_err(|_| "La sesión ha terminado".to_owned())?;
+        receiver.recv_timeout(Duration::from_secs(2)).map_err(|_| "La sesión no contesta".to_owned())?
     }
 
     pub fn input(&self, bytes: Vec<u8>) {
@@ -280,6 +290,7 @@ struct Worker<W> {
     search: Option<Search>,
     last_output: Option<Instant>,
     signals: Scanner,
+    recorder: Option<crate::record::Recorder>,
     /// Desde cuándo corre la orden que marcó la shell.
     command_since: Option<Instant>,
     alerts: u64,
@@ -353,6 +364,16 @@ impl<W: Fn()> Worker<W> {
             Request::Text(reply) => {
                 let _ = reply.send(join_history(&engine.history()));
             }
+            Request::Record(target, reply) => {
+                self.recorder = None;
+                let result = match target {
+                    Some((path, header)) => crate::record::Recorder::create(&path, &header)
+                        .map(|r| self.recorder = Some(r))
+                        .map_err(|e| e.to_string()),
+                    None => Ok(()),
+                };
+                let _ = reply.send(result);
+            }
         }
     }
 
@@ -411,6 +432,9 @@ impl<W: Fn()> Worker<W> {
             };
             self.alerts += 1;
             self.notice = notice;
+        }
+        if let Some(recorder) = &mut self.recorder {
+            recorder.write(bytes);
         }
         engine.feed(bytes);
         let replies = engine.take_replies();

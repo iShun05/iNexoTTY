@@ -89,6 +89,8 @@ La búsqueda reconoce frases partidas por el ancho del panel. Si hay un programa
 | ⇧⌘A | ir a la siguiente sesión que te necesita |
 | ⇧⌘⏎ | ampliar el panel o restaurar el reparto |
 | ⇧⌘T | reabrir la carpeta de lo último cerrado |
+| ⇧⌘I | escribir en todos los paneles de la pestaña |
+| ⇧⌘R | grabar el panel en un texto de Descargas |
 | ⌘ + clic | abrir enlace o mostrar archivo |
 | ⌘B | barra de sesiones |
 | ⌘F | buscar (⏎ anterior, ⇧⏎ siguiente, Esc salir) |

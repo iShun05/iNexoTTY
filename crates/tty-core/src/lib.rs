@@ -9,6 +9,7 @@ pub mod input;
 pub mod layout;
 pub mod links;
 pub mod palette;
+pub mod record;
 pub mod restore;
 pub mod search;
 pub mod selection;

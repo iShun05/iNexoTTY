@@ -124,6 +124,8 @@ struct PaneState {
     counters: Option<PathBuf>,
     /// Ajustes del chat local de este panel, tal como los dejó el último sondeo.
     chat: Option<tty_assistant::Settings>,
+    /// Archivo donde se graba el panel.
+    recording: Option<PathBuf>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -190,6 +192,8 @@ impl Default for Motion {
 }
 
 pub struct App {
+    /// Lo que se teclea va a todos los paneles visibles de la pestaña.
+    broadcast: bool,
     /// Carpetas de los paneles cerrados, la última al final, para reabrirlos.
     closed: Vec<PathBuf>,
     started: Instant,
@@ -371,6 +375,7 @@ impl App {
             dossiers: Vec::new(),
             dossiers_at: None,
             closed: Vec::new(),
+            broadcast: false,
             _requests: None,
             #[cfg(target_os = "macos")]
             hotkey: Default::default(),
@@ -1061,6 +1066,7 @@ impl App {
             local_model,
             counters,
             chat: None,
+            recording: None,
         };
         self.panes.insert(id, pane);
         Ok(())
@@ -1602,6 +1608,45 @@ impl App {
         }
     }
 
+    /// Empieza o termina la grabación del panel con foco en un texto de Descargas.
+    fn toggle_recording(&mut self) {
+        let Some(id) = self.workspace.focused() else { return };
+        let Some(pane) = self.panes.get(&id) else { return };
+        if let Some(path) = pane.recording.clone() {
+            let result = pane.session.record(None);
+            if let Some(pane) = self.panes.get_mut(&id) {
+                pane.recording = None;
+            }
+            let name = path.file_name().map_or_else(String::new, |n| n.to_string_lossy().into_owned());
+            self.notify(match result {
+                Ok(()) => format!("Grabación guardada en Descargas: {name}"),
+                Err(error) => format!("Grabación cerrada con un aviso: {error}"),
+            });
+            return;
+        }
+        let stamp = std::process::Command::new("/bin/date")
+            .arg("+%Y-%m-%d_%H-%M-%S")
+            .output()
+            .ok()
+            .and_then(|o| String::from_utf8(o.stdout).ok())
+            .map(|s| s.trim().to_owned())
+            .filter(|s| !s.is_empty())
+            .unwrap_or_else(|| std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_secs().to_string());
+        let slug: String = Self::title_of(pane).chars().map(|c| if c.is_alphanumeric() { c } else { '-' }).collect::<String>().trim_matches('-').chars().take(40).collect();
+        let path = tty_assistant::default_dir().join(format!("grabacion-{slug}-{stamp}.txt"));
+        let folder = pane.status.cwd.clone().or_else(|| pane.start_dir.clone()).map(|d| d.display().to_string()).unwrap_or_default();
+        let header = format!("# Grabación de iNexoTTY · {} · {stamp}\n# Carpeta: {folder}\n\n", Self::title_of(pane));
+        match std::fs::create_dir_all(tty_assistant::default_dir()).map_err(|e| e.to_string()).and_then(|()| pane.session.record(Some((path.clone(), header)))) {
+            Ok(()) => {
+                if let Some(pane) = self.panes.get_mut(&id) {
+                    pane.recording = Some(path);
+                }
+                self.notify("Grabando este panel · ⇧⌘R para terminar");
+            }
+            Err(error) => self.notify(format!("No se pudo empezar a grabar: {error}")),
+        }
+    }
+
     fn focused_folder(&self) -> Option<PathBuf> {
         self.focused_pane().and_then(|p| p.status.cwd.clone().or_else(|| p.start_dir.clone()))
     }
@@ -1848,6 +1893,11 @@ impl App {
             Action::ShowUsage => self.show_usage(),
             Action::NextPending => self.go_to_pending(),
             Action::ReopenTab => self.reopen_closed(),
+            Action::Broadcast => {
+                self.broadcast = !self.broadcast;
+                self.notify(if self.broadcast { "Escribiendo en todos los paneles" } else { "Cada panel recibe solo lo suyo" });
+            }
+            Action::Record => self.toggle_recording(),
             Action::RevealFolder => self.reveal_folder(),
             Action::CopyFolder => self.copy_folder(),
             Action::ToggleMaximize => {
@@ -1944,6 +1994,18 @@ impl App {
         {
             self.input_probe = Some((id, Instant::now(), false));
         }
+        if self.broadcast
+            && let Some(focused) = self.workspace.focused()
+        {
+            // Los demás paneles visibles reciben lo mismo; el de foco, abajo.
+            for id in self.workspace.tab().map(|t| t.visible()).unwrap_or_default() {
+                if id != focused
+                    && let Some(pane) = self.panes.get(&id)
+                {
+                    pane.session.input(bytes.clone());
+                }
+            }
+        }
         let Some(pane) = self.focused_pane_mut() else { return };
         if pane.status.scroll_offset > 0 {
             pane.session.scroll_to_bottom();
@@ -2030,6 +2092,8 @@ impl App {
             Some('b') => Some(Action::ToggleSidebar),
             Some('a') if shift => Some(Action::NextPending),
             Some('t') if shift => Some(Action::ReopenTab),
+            Some('i') if shift => Some(Action::Broadcast),
+            Some('r') if shift => Some(Action::Record),
             Some('t') => Some(Action::NewTab),
             Some('d') if shift => Some(Action::SplitDown),
             Some('d') => Some(Action::SplitRight),
@@ -2599,6 +2663,10 @@ impl App {
             };
             return Some(format!("Buscar: {query}▏  {result}   ⏎ anterior · ⇧⏎ siguiente · Esc"));
         }
+        if self.broadcast && self.workspace.tab().is_some_and(|t| t.visible().len() > 1) {
+            let key = if cfg!(target_os = "macos") { "⇧⌘I" } else { "Ctrl+Mayús+I" };
+            return Some(format!("⇉ Lo que escribes llega a todos los paneles · {key} para parar"));
+        }
         if !focused {
             // Un panel visible sin foco enseña lo que pide el programa.
             return self.panes.get(&id).filter(|p| p.attention).and_then(|p| p.status.notice.clone());
@@ -2608,6 +2676,9 @@ impl App {
         }
         if let Some((_, text)) = self.notice.as_ref().filter(|(at, _)| at.elapsed() < NOTICE) {
             return Some(text.clone());
+        }
+        if self.panes.get(&id).is_some_and(|p| p.recording.is_some()) && self.config_error.is_none() {
+            return Some("● Grabando este panel · ⇧⌘R para terminar".into());
         }
         self.config_error
             .as_ref()

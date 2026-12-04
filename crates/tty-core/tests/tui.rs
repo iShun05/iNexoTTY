@@ -362,3 +362,18 @@ fn una_orden_larga_avisa_al_terminar_y_una_corta_no() {
     assert_eq!(t.status.alerts, 1);
     assert!(t.status.notice.as_deref().is_some_and(|n| n.starts_with("Orden terminada (10 s")), "{:?}", t.status.notice);
 }
+
+#[test]
+fn grabar_un_panel_deja_texto_plano() {
+    let dir = std::env::temp_dir().join(format!("inexotty-grab-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("g.txt");
+    let _ = std::fs::remove_file(&path);
+    let mut t = Terminal::run("read x; printf '\\033[1;32mnmap terminado\\033[0m\\r\\n'; read y");
+    t.session.record(Some((path.clone(), "# prueba\n".into()))).unwrap();
+    t.type_text("\r");
+    t.see("nmap terminado");
+    t.session.record(None).unwrap();
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), "# prueba\n\nnmap terminado\n");
+    std::fs::remove_dir_all(dir).unwrap();
+}
