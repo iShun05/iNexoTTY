@@ -349,3 +349,16 @@ fn reconoce_el_agente_en_primer_plano() {
     t.key(Key::Char('c'), true);
     std::fs::remove_dir_all(dir).unwrap();
 }
+
+#[test]
+fn una_orden_larga_avisa_al_terminar_y_una_corta_no() {
+    // Marcas como las de la integración de zsh: corta primero, larga después.
+    let script = "printf '\\033]133;C\\007\\033]133;D\\007corta\\n'; sleep 1; printf '\\033]133;C\\007'; sleep 10.3; printf '\\033]133;D\\007larga\\n'; read x";
+    let mut t = Terminal::run(script);
+    t.see("corta");
+    assert_eq!(t.status.alerts, 0);
+    std::thread::sleep(Duration::from_secs(5));
+    t.see("larga");
+    assert_eq!(t.status.alerts, 1);
+    assert!(t.status.notice.as_deref().is_some_and(|n| n.starts_with("Orden terminada (10 s")), "{:?}", t.status.notice);
+}
