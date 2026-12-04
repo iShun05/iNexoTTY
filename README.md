@@ -37,7 +37,7 @@
 
 ## Ollama, modelos locales y consumo
 
-**Ollama** aparece en **Nueva sesión** junto a los demás agentes, con la letra O (también en la paleta: «Nueva sesión de Ollama»). Abre una terminal de chat con tus modelos locales de un Ollama activo en `127.0.0.1:11434`. Con más de un modelo instalado, el propio chat te deja elegir (`/modelo` lo cambia cuando quieras). El chat usa hasta 8192 tokens de contexto.
+**Ollama** aparece en **Nueva sesión** junto a los demás agentes, con la letra O (también en la paleta: «Nueva sesión de Ollama»). Abre una terminal de chat con tus modelos locales de un Ollama activo en `127.0.0.1:11434`. Con más de un modelo instalado, el propio chat te deja elegir (`/modelo` lo cambia cuando quieras). El chat usa hasta 8192 tokens de contexto; `/nuevo` empieza una conversación de cero.
 
 Cada terminal de chat tiene sus ajustes, independientes de las demás. Se cambian con el botón **⋯** de su sesión en la barra o en el chat con `/internet`, `/equipo` y `/plugins` (sin argumento se invierten; también `on`/`off`). Se aplican al siguiente mensaje:
 
@@ -85,6 +85,7 @@ La búsqueda reconoce frases partidas por el ancho del panel. Si hay un programa
 |---|---|
 | ⇧⌘P | paleta de órdenes |
 | ⇧⌘A | ir a la siguiente sesión que te necesita |
+| ⇧⌘⏎ | ampliar el panel o restaurar el reparto |
 | ⌘ + clic | abrir enlace o mostrar archivo |
 | ⌘B | barra de sesiones |
 | ⌘F | buscar (⏎ anterior, ⇧⏎ siguiente, Esc salir) |

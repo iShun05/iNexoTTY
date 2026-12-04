@@ -260,6 +260,11 @@ impl Chat {
     pub fn context_note(&self) -> String {
         self.context.map_or_else(String::new, |(used, max)| context_note(used, max))
     }
+    /// Olvida la conversación; el modelo, los ajustes y el consumo se mantienen.
+    pub fn reset(&mut self) {
+        self.messages.clear();
+        self.context = None;
+    }
     pub fn settings(&self) -> &Settings {
         &self.settings
     }
@@ -1262,7 +1267,7 @@ pub fn run_interactive(model: Option<&str>, counter_path: &Path) -> Result<(), S
     write_usage(counter_path, chat.usage)?;
     show_status(&current, &chat);
     println!("  {DIM}/ajustes  /modelo  /internet  /equipo  /plugins  /permisos  /salir{RESET}");
-    println!("  {DIM}/tokens  /descargar  /web URL  /abrir URL  /crear RUTA{RESET}\n");
+    println!("  {DIM}/nuevo  /tokens  /descargar  /web URL  /abrir URL  /crear RUTA{RESET}\n");
     // Conversación completa en Markdown, para que la app pueda extraer el contexto.
     let transcript_file = counter_path.with_extension("transcript.md");
     let mut transcript = String::from("# Conversación con un modelo local de Ollama\n");
@@ -1349,6 +1354,13 @@ pub fn run_interactive(model: Option<&str>, counter_path: &Path) -> Result<(), S
             current = chat.settings().clone();
             save_settings(&settings_file, &current);
             show_status(&current, &chat);
+            continue;
+        }
+        if input.trim() == "/nuevo" {
+            chat.reset();
+            transcript.push_str("\n---\n\n_Conversación nueva_\n");
+            let _ = settings::write_atomic(&transcript_file, transcript.as_bytes());
+            println!("  {GREEN}✓{RESET} Conversación nueva: el modelo ya no recuerda la anterior.");
             continue;
         }
         if input == "/descargar" {
@@ -1560,6 +1572,16 @@ mod tests {
         assert!(calls > 0, "el modelo no propuso ninguna herramienta");
         assert!(unload.is_ok(), "{unload:?}");
         assert!(chat.usage.generated > 0);
+    }
+    #[test]
+    fn empezar_de_cero_olvida_la_conversacion_y_conserva_el_consumo() {
+        let mut chat = Chat::new("modelo");
+        chat.messages.push(json!({"role":"user","content":"hola"}));
+        chat.context = Some((10, 100));
+        chat.usage.prompt = 7;
+        chat.reset();
+        assert!(chat.messages.is_empty() && chat.context_note().is_empty());
+        assert_eq!(chat.usage.prompt, 7);
     }
     #[test]
     fn los_resultados_antiguos_se_resumen_una_sola_vez() {

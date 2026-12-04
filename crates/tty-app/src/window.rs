@@ -1789,6 +1789,10 @@ impl App {
             }
             Action::ShowUsage => self.show_usage(),
             Action::NextPending => self.go_to_pending(),
+            Action::ToggleMaximize => {
+                self.workspace.toggle_zoom();
+                self.relayout();
+            }
             Action::RenameTab => self.start_rename(self.workspace.active),
             Action::MoveTabLeft | Action::MoveTabRight => {
                 let from = self.workspace.active;
@@ -1948,6 +1952,7 @@ impl App {
         match event.logical_key {
             WKey::Named(NamedKey::ArrowUp) => return Some(Some(Action::PreviousPrompt)),
             WKey::Named(NamedKey::ArrowDown) => return Some(Some(Action::NextPrompt)),
+            WKey::Named(NamedKey::Enter) if shift => return Some(Some(Action::ToggleMaximize)),
             _ => {}
         }
         Some(match keys::character(&event.key_without_modifiers()).map(|c| c.to_ascii_lowercase()) {
@@ -2122,7 +2127,7 @@ impl App {
     }
 
     fn pane_at(&self, position: PhysicalPosition<f64>) -> Option<PaneId> {
-        let panes = self.workspace.tab()?.panes();
+        let panes = self.workspace.tab()?.visible();
         panes.into_iter().find(|id| {
             self.panes.get(id).is_some_and(|p| p.area.contains(position.x as f32, position.y as f32))
         })
@@ -2541,7 +2546,7 @@ impl App {
     fn draw(&mut self) -> bool {
         let tabs = self.tab_titles();
         let focused_id = self.workspace.focused();
-        let visible = self.workspace.tab().map(|t| t.panes()).unwrap_or_default();
+        let visible = self.workspace.tab().map(|t| t.visible()).unwrap_or_default();
         let banners: Vec<Option<String>> = visible.iter().map(|&id| self.banner(id, Some(id) == focused_id)).collect();
         let title = self
             .focused_pane()

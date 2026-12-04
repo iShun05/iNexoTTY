@@ -173,6 +173,8 @@ pub struct Tab {
     pub focused: PaneId,
     /// Nombre puesto a mano; sin él se usa el título del panel.
     pub name: Option<String>,
+    /// El panel con foco ocupa toda la pestaña; el reparto se conserva.
+    pub zoomed: bool,
 }
 
 impl Tab {
@@ -182,7 +184,15 @@ impl Tab {
         out
     }
 
+    /// Paneles que se ven ahora.
+    pub fn visible(&self) -> Vec<PaneId> {
+        if self.zoomed { vec![self.focused] } else { self.panes() }
+    }
+
     pub fn layout(&self, area: Rect, gap: f32) -> Vec<(PaneId, Rect)> {
+        if self.zoomed {
+            return vec![(self.focused, area)];
+        }
         let mut out = Vec::new();
         self.root.place(area, gap, &mut out);
         out
@@ -190,6 +200,9 @@ impl Tab {
 
     pub fn dividers(&self, area: Rect, gap: f32) -> Vec<Divider> {
         let mut out = Vec::new();
+        if self.zoomed {
+            return out;
+        }
         self.root.dividers(area, gap, &mut Vec::new(), &mut out);
         out
     }
@@ -214,7 +227,9 @@ impl Tab {
 
     /// Panel contiguo en una dirección: el más cercano que se solape en el otro eje.
     pub fn neighbor(&self, area: Rect, direction: Direction) -> Option<PaneId> {
-        let rects = self.layout(area, 1.0);
+        // Con un panel ampliado se sigue pudiendo pasar al vecino del reparto real.
+        let mut rects = Vec::new();
+        self.root.place(area, 1.0, &mut rects);
         let from = rects.iter().find(|(id, _)| *id == self.focused)?.1;
         let overlap = |a0: f32, a1: f32, b0: f32, b1: f32| (a1.min(b1) - a0.max(b0)).max(0.0);
         rects
@@ -268,7 +283,7 @@ impl Workspace {
     pub fn new_tab(&mut self) -> PaneId {
         let id = self.next_id();
         let at = if self.tabs.is_empty() { 0 } else { self.active + 1 };
-        self.tabs.insert(at, Tab { root: Node::Leaf(id), focused: id, name: None });
+        self.tabs.insert(at, Tab { root: Node::Leaf(id), focused: id, name: None, zoomed: false });
         self.active = at;
         id
     }
@@ -278,6 +293,7 @@ impl Workspace {
         self.tabs.get(self.active)?;
         let id = self.next_id();
         let tab = &mut self.tabs[self.active];
+        tab.zoomed = false;
         tab.root.split(tab.focused, axis, id).then(|| {
             tab.focused = id;
             id
@@ -296,6 +312,7 @@ impl Workspace {
                     tab.focused = if at > 0 { panes[at - 1] } else { panes[1] };
                 }
                 tab.root = root;
+                tab.zoomed = false;
                 Closed::Pane
             }
             None => {
@@ -314,6 +331,13 @@ impl Workspace {
         {
             tab.focused = id;
         }
+    }
+
+    /// Amplía el panel con foco o devuelve el reparto. Con un solo panel no hace nada.
+    pub fn toggle_zoom(&mut self) -> bool {
+        let Some(tab) = self.tabs.get_mut(self.active) else { return false };
+        tab.zoomed = !tab.zoomed && tab.panes().len() > 1;
+        tab.zoomed
     }
 
     pub fn select_tab(&mut self, index: usize) {
@@ -382,7 +406,7 @@ impl Workspace {
             root.ids(&mut ids);
             let focused = ids.get(tab.focused).copied().unwrap_or(ids[0]);
             let name = tab.name.as_ref().map(|n| n.chars().filter(|c| !c.is_control()).take(64).collect());
-            workspace.tabs.push(Tab { root, focused, name });
+            workspace.tabs.push(Tab { root, focused, name, zoomed: false });
         }
         workspace.active = saved.active.min(workspace.tabs.len().saturating_sub(1));
         (workspace, panes)
@@ -399,6 +423,31 @@ impl Workspace {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn ampliar_un_panel_conserva_el_reparto() {
+        let area = Rect { x: 0.0, y: 0.0, w: 100.0, h: 100.0 };
+        let mut w = Workspace::default();
+        let first = w.new_tab();
+        assert!(!w.toggle_zoom(), "con un solo panel no hay nada que ampliar");
+        let second = w.split(Axis::Columns).unwrap();
+        let before = w.tabs[0].layout(area, 2.0);
+        assert!(w.toggle_zoom());
+        assert_eq!(w.tabs[0].layout(area, 2.0), vec![(second, area)]);
+        assert_eq!(w.tabs[0].visible(), vec![second]);
+        assert!(w.tabs[0].dividers(area, 2.0).is_empty());
+        assert_eq!(w.tabs[0].neighbor(area, Direction::Left), Some(first));
+        w.focus(first);
+        assert_eq!(w.tabs[0].visible(), vec![first], "la ampliación sigue al foco");
+        assert!(!w.toggle_zoom());
+        assert_eq!(w.tabs[0].layout(area, 2.0), before);
+        w.toggle_zoom();
+        w.split(Axis::Rows);
+        assert!(!w.tabs[0].zoomed, "al dividir se ve todo");
+        w.toggle_zoom();
+        w.close(first);
+        assert!(!w.tabs[0].zoomed);
+    }
 
     const AREA: Rect = Rect { x: 0.0, y: 0.0, w: 301.0, h: 201.0 };
 
