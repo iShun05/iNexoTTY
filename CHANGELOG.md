@@ -6,10 +6,14 @@
 - **Ir a la sesión que te necesita** (⇧⌘A y paleta): salta primero a las que pidieron atención y después a los agentes quietos, la que más lleva esperando primero.
 - **Cuánto contexto queda:** el resumen de cada respuesta del chat local indica el porcentaje ocupado y avisa a partir del 85 %.
 
+**Mejorado**
+- **Las conversaciones largas aguantan más:** los resultados de herramientas de turnos anteriores quedan resumidos.
+
 **Corregido**
 - **Una página web podía llenar todo el contexto** del modelo local, que olvidaba las instrucciones y la pregunta: llegaba el HTML crudo, hasta 32.000 caracteres. Ahora llega solo el texto, recortado según el contexto.
 - **Una página movida llegaba vacía** al modelo; ahora se le dice adónde redirige para que la pida.
 - **Algunas webs públicas se rechazaban** como si fueran locales (todo `192.0.x.x`, por ejemplo `iana.org`).
+- **Las páginas que no están en UTF-8** fallaban enteras.
 
 ## v0.21 — 2026-12-04
 

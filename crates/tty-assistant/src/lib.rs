@@ -89,7 +89,8 @@ fn curl(args: &[&str], body: Option<&str>) -> Result<String, String> {
     if output.stdout.len() > 2_097_152 {
         return Err("Respuesta demasiado grande".into());
     }
-    String::from_utf8(output.stdout).map_err(|_| "La respuesta no es UTF-8".into())
+    // Una página en otra codificación pierde algún carácter, pero se puede leer.
+    Ok(String::from_utf8_lossy(&output.stdout).into_owned())
 }
 
 fn api(path: &str, data: Option<&Value>) -> Result<Value, String> {
@@ -171,6 +172,20 @@ fn context_note(used: u64, max: u64) -> String {
 /// con 8192 de contexto, para que no expulse las instrucciones ni la pregunta.
 fn tool_result_limit(num_ctx: u64) -> usize {
     usize::try_from(num_ctx).unwrap_or(usize::MAX).saturating_mul(3) / 2
+}
+
+/// Los resultados de herramientas de turnos anteriores ya se usaron: se dejan en un
+/// extracto para que la conversación no agote el contexto.
+fn shorten_old_results(messages: &mut [Value]) {
+    const KEPT: usize = 600;
+    const MARK: &str = "\n[recortado: pide la herramienta otra vez si lo necesitas]";
+    for message in messages.iter_mut().filter(|m| m["role"] == "tool") {
+        let Some(content) = message["content"].as_str() else { continue };
+        if content.chars().count() > KEPT + MARK.chars().count() {
+            let short: String = content.chars().take(KEPT).chain(MARK.chars()).collect();
+            message["content"] = Value::String(short);
+        }
+    }
 }
 
 /// Contexto a pedir según la respuesta de `/api/show`, sin pasar del máximo del modelo.
@@ -355,6 +370,7 @@ impl Chat {
         if messages.first().is_none_or(|m| m["role"] != "system") {
             messages.insert(0, json!({"role":"system", "content": system_prompt(workspace)}));
         }
+        shorten_old_results(&mut messages);
         messages.push(json!({"role":"user", "content":text}));
         let num_ctx = api("/api/show", Some(&json!({"model": format!("{}:local", self.model)})))
             .map_or(CONTEXT_TOKENS, |info| context_window(&info));
@@ -1544,6 +1560,18 @@ mod tests {
         assert!(calls > 0, "el modelo no propuso ninguna herramienta");
         assert!(unload.is_ok(), "{unload:?}");
         assert!(chat.usage.generated > 0);
+    }
+    #[test]
+    fn los_resultados_antiguos_se_resumen_una_sola_vez() {
+        let long = "á".repeat(5_000);
+        let mut messages = vec![json!({"role":"user","content":long.clone()}), json!({"role":"tool","content":long.clone()}), json!({"role":"tool","content":"corto"})];
+        shorten_old_results(&mut messages);
+        let once = messages[1]["content"].as_str().unwrap().to_owned();
+        assert!(once.chars().count() < 700 && once.ends_with("lo necesitas]"));
+        assert_eq!(messages[0]["content"], long.as_str(), "lo que escribió el usuario no se toca");
+        assert_eq!(messages[2]["content"], "corto");
+        shorten_old_results(&mut messages);
+        assert_eq!(messages[1]["content"], once.as_str());
     }
     #[test]
     fn solo_se_vetan_las_direcciones_reservadas() {
