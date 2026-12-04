@@ -386,3 +386,13 @@ fn copiar_la_salida_de_la_ultima_orden_real() {
     t.see("dos");
     t.wait("salida", |t| t.session.last_output().as_deref() == Some("uno\ndos"));
 }
+
+#[test]
+fn un_programa_marca_un_hipervinculo_osc8() {
+    let mut t = Terminal::run("printf 'ver \\033]8;;https://docs.rs/x\\033\\\\docs\\033]8;;\\033\\\\ fin\\n'; read x");
+    t.see("ver docs fin");
+    let row = t.frame.rows.iter().position(|r| r.text().contains("ver docs")).unwrap() as u16;
+    assert!(t.frame.rows[usize::from(row)].cells[4].link && !t.frame.rows[usize::from(row)].cells[0].link);
+    assert_eq!(t.session.hyperlink(5, row).as_deref(), Some("https://docs.rs/x"));
+    assert_eq!(t.session.hyperlink(0, row), None);
+}

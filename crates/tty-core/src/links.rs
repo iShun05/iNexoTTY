@@ -107,6 +107,32 @@ fn local(word: &str, cwd: Option<&Path>, home: &Path) -> Option<PathBuf> {
     }
 }
 
+/// Enlace OSC 8 en la celda: destino que da el programa y celdas contiguas con enlace.
+/// Solo se admiten esquemas web y rutas locales que existen.
+pub fn hyperlink_at(frame: &Frame, row: u16, col: u16, uri: &str) -> Option<Link> {
+    let line = frame.rows.get(usize::from(row))?;
+    if !line.cells.get(usize::from(col))?.link {
+        return None;
+    }
+    let target = if SCHEMES.iter().any(|s| uri.starts_with(s)) {
+        Target::Web(uri.to_owned())
+    } else {
+        let rest = uri.strip_prefix("file://")?;
+        let path = PathBuf::from(rest.get(rest.find('/')?..)?);
+        path.exists().then_some(Target::Path(path))?
+    };
+    let linked = |x: usize| line.cells.get(x).is_some_and(|c| c.link);
+    let mut first = usize::from(col);
+    while first > 0 && linked(first - 1) {
+        first -= 1;
+    }
+    let mut last = usize::from(col);
+    while linked(last + 1) {
+        last += 1;
+    }
+    Some(Link { target, cells: vec![(row, first as u16, last as u16)] })
+}
+
 /// Busca un enlace en la celda indicada, siguiendo las líneas ajustadas.
 pub fn link_at(frame: &Frame, row: u16, col: u16, cwd: Option<&Path>, home: &Path) -> Option<Link> {
     let row = usize::from(row);
@@ -215,6 +241,21 @@ mod tests {
             Target::Web(url) => Some(url),
             Target::Path(_) | Target::Value(..) => None,
         }
+    }
+
+    #[test]
+    fn hipervinculos_osc8() {
+        let mut f = frame(&[("ver docs aquí", false)]);
+        for cell in &mut f.rows[0].cells[4..8] {
+            cell.link = true;
+        }
+        let found = hyperlink_at(&f, 0, 5, "https://docs.rs/x").unwrap();
+        assert_eq!(found.target, Target::Web("https://docs.rs/x".into()));
+        assert_eq!(found.cells, vec![(0, 4, 7)]);
+        assert!(hyperlink_at(&f, 0, 1, "https://a.es").is_none(), "celda sin enlace");
+        assert!(hyperlink_at(&f, 0, 5, "javascript:alert(1)").is_none(), "esquema no admitido");
+        assert!(hyperlink_at(&f, 0, 5, "file://host/no/existe/zz").is_none());
+        assert_eq!(hyperlink_at(&f, 0, 5, "file:///tmp").unwrap().target, Target::Path("/tmp".into()));
     }
 
     #[test]

@@ -6,6 +6,7 @@
 
 **Añadido**
 - **Enviar a un agente** (⇧⌘E y paleta): pega en el panel de un agente la selección, o la salida de la última orden, como bloque de código y sin pulsar Intro, para que añadas tu pregunta. Elige el agente que espera o, si no, el que lleva más tiempo quieto.
+- **Hipervínculos OSC 8:** ⌘ + clic abre los enlaces que marcan los programas (Claude Code, `ls --hyperlink`, gcc…), aunque el texto visible no sea la dirección. Solo `http`, `https`, `mailto` y rutas locales que existen.
 
 ## v0.26 — 2026-12-04
 

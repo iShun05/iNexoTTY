@@ -74,6 +74,7 @@ impl GhosttyEngine {
                         out.text.clear();
                     }
                 }
+                out.link = cell.raw_cell()?.has_hyperlink()?;
                 out.width = match cell.raw_cell()?.wide()? {
                     CellWide::Wide => 2,
                     CellWide::SpacerTail => 0,
@@ -200,6 +201,14 @@ impl VtEngine for GhosttyEngine {
 
     fn scroll_to_bottom(&mut self) {
         self.terminal.scroll_viewport(ScrollViewport::Bottom);
+    }
+
+    fn hyperlink(&self, col: u16, row: u16) -> Option<String> {
+        let cell = self.terminal.grid_ref(Point::Viewport(PointCoordinate { x: col, y: u32::from(row) })).ok()?;
+        let mut buf = vec![0u8; 2048];
+        let len = cell.hyperlink_uri(&mut buf).ok()?;
+        buf.truncate(len);
+        String::from_utf8(buf).ok().filter(|u| !u.is_empty())
     }
 
     fn history(&self) -> Vec<HistoryLine> {

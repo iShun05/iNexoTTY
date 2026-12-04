@@ -62,6 +62,7 @@ enum Request {
     Foreground(mpsc::Sender<Option<Vec<String>>>),
     Text(mpsc::Sender<String>),
     LastOutput(mpsc::Sender<Option<String>>),
+    Hyperlink(u16, u16, mpsc::Sender<Option<String>>),
     /// Empieza a grabar en un archivo nuevo, o deja de grabar con `None`.
     Record(Option<(std::path::PathBuf, String)>, mpsc::Sender<Result<(), String>>),
 }
@@ -227,6 +228,13 @@ impl Session {
         let (sender, receiver) = mpsc::channel();
         self.requests.send(Request::Record(target, sender)).map_err(|_| "La sesión ha terminado".to_owned())?;
         receiver.recv_timeout(Duration::from_secs(2)).map_err(|_| "La sesión no contesta".to_owned())?
+    }
+
+    /// Dirección del hipervínculo OSC 8 en una celda de la vista.
+    pub fn hyperlink(&self, col: u16, row: u16) -> Option<String> {
+        let (sender, receiver) = mpsc::channel();
+        self.requests.send(Request::Hyperlink(col, row, sender)).ok()?;
+        receiver.recv_timeout(Duration::from_millis(200)).ok()?
     }
 
     /// Salida de la última orden; necesita la integración de la shell.
@@ -396,6 +404,9 @@ impl<W: Fn()> Worker<W> {
             }
             Request::Text(reply) => {
                 let _ = reply.send(join_history(&engine.history()));
+            }
+            Request::Hyperlink(col, row, reply) => {
+                let _ = reply.send(engine.hyperlink(col, row));
             }
             Request::LastOutput(reply) => {
                 let _ = reply.send(last_output(&engine.history()));

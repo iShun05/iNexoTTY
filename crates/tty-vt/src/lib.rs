@@ -36,6 +36,8 @@ pub struct Cell {
     pub attrs: Attrs,
     /// 1 normal, 2 ancho doble, 0 relleno tras un carácter ancho.
     pub width: u8,
+    /// Lleva un hipervínculo OSC 8; su dirección se pide con `VtEngine::hyperlink`.
+    pub link: bool,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -134,4 +136,8 @@ pub trait VtEngine {
     fn scroll_offset(&self) -> usize;
     /// Historial y pantalla activa, de la fila más antigua a la última.
     fn history(&self) -> Vec<HistoryLine>;
+    /// Dirección del hipervínculo OSC 8 de una celda de la vista.
+    fn hyperlink(&self, _col: u16, _row: u16) -> Option<String> {
+        None
+    }
 }

@@ -644,7 +644,10 @@ impl App {
                 let (col, row) = self.cell_in(id, self.mouse)?;
                 let pane = self.panes.get(&id)?;
                 let cwd = pane.status.cwd.as_deref().or(pane.start_dir.as_deref());
-                Some((id, links::link_at(&pane.frame, row, col, cwd, &self.home)?))
+                // Primero el enlace que marca el propio programa (OSC 8), luego lo que se reconoce en el texto.
+                let osc8 = pane.frame.rows.get(usize::from(row)).and_then(|r| r.cells.get(usize::from(col))).is_some_and(|c| c.link);
+                let marked = osc8.then(|| pane.session.hyperlink(col, row)).flatten().and_then(|uri| links::hyperlink_at(&pane.frame, row, col, &uri));
+                Some((id, marked.or_else(|| links::link_at(&pane.frame, row, col, cwd, &self.home))?))
             })
             .flatten();
         if found != self.link {
