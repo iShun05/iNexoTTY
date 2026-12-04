@@ -608,6 +608,17 @@ fn stream_chat(body: &Value, mut on_token: impl FnMut(u64)) -> Result<Value, Str
     Ok(json!({"message": message, "prompt_eval_count": counts.0, "eval_count": counts.1}))
 }
 
+/// Separa el destino de una redirección. No se sigue sola: el modelo la pide de nuevo y la
+/// dirección pasa otra vez por todas las comprobaciones.
+fn readable_response(output: &str) -> Result<String, String> {
+    let (page, redirect) = output.rsplit_once('\n').unwrap_or((output, ""));
+    if redirect.is_empty() {
+        Ok(page_text(page))
+    } else {
+        Err(format!("La página redirige a {redirect}; léela con esa dirección"))
+    }
+}
+
 /// Texto legible de una página: sin guiones, estilos, comentarios, etiquetas ni huecos. Así
 /// cabe en el contexto del modelo. Lo que no parece HTML se devuelve igual.
 fn page_text(body: &str) -> String {
@@ -769,6 +780,9 @@ pub fn read_web(url: &str) -> Result<String, String> {
             "--proto",
             "=https",
             "--ipv4",
+            // Última línea de la salida: adónde redirige, o vacía.
+            "--write-out",
+            "\n%{redirect_url}",
             "--resolve",
             &resolve,
             "--",
@@ -776,7 +790,7 @@ pub fn read_web(url: &str) -> Result<String, String> {
         ],
         None,
     )?;
-    Ok(page_text(&page))
+    readable_response(&page)
 }
 
 /// Crea un archivo nuevo bajo el directorio de trabajo, sin sobrescribir.
@@ -1531,6 +1545,13 @@ mod tests {
         assert!(chat.usage.generated > 0);
     }
     #[test]
+    fn una_redireccion_se_cuenta_en_vez_de_devolver_vacio() {
+        assert_eq!(readable_response("hola\n"), Ok("hola".into()));
+        assert_eq!(readable_response("uno\ndos\n"), Ok("uno\ndos".into()));
+        let error = readable_response("<html>301</html>\nhttps://www.iana.org/").unwrap_err();
+        assert!(error.contains("https://www.iana.org/"), "{error}");
+    }
+    #[test]
     fn una_pagina_llega_al_modelo_como_texto() {
         let html = "<!DOCTYPE html><html><head><STYLE>p{color:red}</STYLE><script>var a='<p>no</p>';</script></head>\
                     <body><!-- nota --><h1>Título</h1><p>Hola &amp; adiós</p><script>x()";
@@ -1657,6 +1678,8 @@ mod tests {
     #[test]
     #[ignore = "requiere conexión HTTPS pública"]
     fn lee_web_publica() {
+        let moved = read_web("https://iana.org/").unwrap_err();
+        assert!(moved.contains("https://www.iana.org/"), "{moved}");
         let page = read_web("https://www.iana.org/").unwrap();
         assert!(page.contains("Internet Assigned Numbers Authority"));
     }
