@@ -1334,6 +1334,13 @@ impl App {
             };
             std::iter::once(row).chain(extra)
         }).collect();
+        // El objetivo del laboratorio, solo cuando se ha fijado.
+        let vars = self.vars();
+        let lab: Vec<String> = ["IP", "LHOST"].iter().filter_map(|k| vars.get(*k).map(|v| format!("{k} {v}"))).collect();
+        if !lab.is_empty() {
+            let at = rows.iter().position(|r| matches!(r, SideRow::NewSession)).unwrap_or(rows.len());
+            rows.insert(at, SideRow::Heading(format!("Laboratorio · {}", lab.join(" · "))));
+        }
         if let Some(bytes) = self.latest_usage.as_ref().and_then(|f| f.model_bytes).filter(|b| *b > 0) {
             rows.push(SideRow::Control(SideAction::UnloadModels, format!("Liberar RAM de Ollama · {}", crate::usage_view::size(bytes))));
         }
