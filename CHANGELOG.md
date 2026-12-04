@@ -1,6 +1,6 @@
 # Historial de iNexoTTY
 
-## v0.22 — sin publicar
+## v0.22 — 2026-12-04
 
 **Añadido**
 - **Ir a la sesión que te necesita** (⇧⌘A y paleta): salta primero a las que pidieron atención y después a los agentes quietos, la que más lleva esperando primero.
@@ -16,6 +16,12 @@
 - **Una página movida llegaba vacía** al modelo; ahora se le dice adónde redirige para que la pida.
 - **Algunas webs públicas se rechazaban** como si fueran locales (todo `192.0.x.x`, por ejemplo `iana.org`).
 - **Las páginas que no están en UTF-8** fallaban enteras.
+
+**Límites conocidos**
+- ⇧⌘A, ⇧⌘⏎ y `/nuevo` tienen pruebas automáticas, pero no se han probado a mano en la ventana.
+
+**Archivos y pruebas**
+- `crates/tty-core/src/{agents,layout,palette}.rs`, `crates/tty-assistant/src/lib.rs`, `crates/tty-app/src/window.rs`. Pruebas y clippy sin fallos, lectura de una web real, 26 comprobaciones con Ollama simulado y acciones con un modelo real.
 
 ## v0.21 — 2026-12-04
 
