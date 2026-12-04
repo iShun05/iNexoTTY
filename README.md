@@ -18,7 +18,7 @@
 - Búsqueda en el historial sin distinguir mayúsculas ni tildes.
 - Salto entre órdenes (necesita la integración de la shell) y cinco temas sobre negro.
 - Si una orden tarda 10 s o más y no la estás mirando, su panel avisa al terminar (con la integración de zsh).
-- En la paleta: mostrar en Finder o copiar la carpeta del panel.
+- En la paleta: mostrar en Finder o copiar la carpeta del panel; codificar y decodificar Base64, URL y hexadecimal, y calcular SHA-256 de la selección (o del portapapeles).
 - Pide confirmación antes de cerrar si hay un programa en marcha.
 - ⌘ + clic abre direcciones `http`, `https` y `mailto` y carpetas; los archivos se muestran en el Finder (nunca se ejecutan).
 - Arrastra archivos a un panel para escribir su ruta ya escapada.
@@ -91,6 +91,7 @@ La búsqueda reconoce frases partidas por el ancho del panel. Si hay un programa
 | ⇧⌘T | reabrir la carpeta de lo último cerrado |
 | ⇧⌘I | escribir en todos los paneles de la pestaña |
 | ⇧⌘R | grabar el panel en un texto de Descargas |
+| ⇧⌘O | copiar la salida de la última orden |
 | ⌘ + clic | abrir enlace o mostrar archivo |
 | ⌘B | barra de sesiones |
 | ⌘F | buscar (⏎ anterior, ⇧⏎ siguiente, Esc salir) |

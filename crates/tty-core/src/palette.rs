@@ -41,10 +41,18 @@ pub enum Action {
     CopyFolder,
     Broadcast,
     Record,
+    CopyLastOutput,
+    ToBase64,
+    FromBase64,
+    ToUrl,
+    FromUrl,
+    ToHex,
+    FromHex,
+    Sha256,
 }
 
 /// Orden, nombre visible y atajo de macOS.
-pub const ACTIONS: [(Action, &str, &str); 39] = [
+pub const ACTIONS: [(Action, &str, &str); 47] = [
     (Action::NewTab, "Nueva pestaña", "⌘T"),
     (Action::SplitRight, "Dividir a la derecha", "⌘D"),
     (Action::SplitDown, "Dividir abajo", "⇧⌘D"),
@@ -84,6 +92,14 @@ pub const ACTIONS: [(Action, &str, &str); 39] = [
     (Action::CopyFolder, "Copiar la ruta de la carpeta del panel", ""),
     (Action::Broadcast, "Escribir en todos los paneles de la pestaña", "⇧⌘I"),
     (Action::Record, "Grabar el panel en un archivo de texto", "⇧⌘R"),
+    (Action::CopyLastOutput, "Copiar la salida de la última orden", "⇧⌘O"),
+    (Action::ToBase64, "Codificar en Base64 (selección o portapapeles)", ""),
+    (Action::FromBase64, "Decodificar Base64", ""),
+    (Action::ToUrl, "Codificar para URL", ""),
+    (Action::FromUrl, "Decodificar URL", ""),
+    (Action::ToHex, "Codificar en hexadecimal", ""),
+    (Action::FromHex, "Decodificar hexadecimal", ""),
+    (Action::Sha256, "Calcular SHA-256", ""),
 ];
 
 /// Minúsculas sin tildes, para que «pestana» encuentre «Pestaña».
@@ -165,7 +181,7 @@ mod tests {
     fn seleccion_circular_y_reinicio() {
         let mut p = Palette::default();
         p.step(-1);
-        assert_eq!(p.chosen(), Some(Action::Record));
+        assert_eq!(p.chosen(), Some(Action::Sha256));
         p.edit(|q| q.push('c'));
         assert_eq!(p.selected, 0);
     }

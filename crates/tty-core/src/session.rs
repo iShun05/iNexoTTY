@@ -61,6 +61,7 @@ enum Request {
     Busy(mpsc::Sender<bool>),
     Foreground(mpsc::Sender<Option<Vec<String>>>),
     Text(mpsc::Sender<String>),
+    LastOutput(mpsc::Sender<Option<String>>),
     /// Empieza a grabar en un archivo nuevo, o deja de grabar con `None`.
     Record(Option<(std::path::PathBuf, String)>, mpsc::Sender<Result<(), String>>),
 }
@@ -85,6 +86,31 @@ pub fn join_history(lines: &[tty_vt::HistoryLine]) -> String {
     }
     out.truncate(out.trim_end().len());
     out
+}
+
+/// Salida de la última orden terminada, según las marcas de prompt de la shell. El
+/// prompt actual dice cuántas líneas ocupa cada prompt (también los de varias líneas).
+pub fn last_output(lines: &[tty_vt::HistoryLine]) -> Option<String> {
+    let mut logical: Vec<(bool, String)> = Vec::new();
+    let mut continues = false;
+    for line in lines {
+        match logical.last_mut() {
+            Some(last) if continues => last.1.push_str(&line.text),
+            _ => logical.push((line.prompt, line.text.clone())),
+        }
+        continues = line.wrapped;
+    }
+    while logical.last().is_some_and(|l| l.1.trim().is_empty() && !l.0) {
+        logical.pop();
+    }
+    let marks: Vec<usize> = logical.iter().enumerate().filter(|(_, l)| l.0).map(|(i, _)| i).collect();
+    let (&current, &previous) = (marks.last()?, marks.get(marks.len().checked_sub(2)?)?);
+    let prompt = logical.len() - current;
+    let start = (previous + prompt).min(current);
+    let text: Vec<&str> = logical[start..current].iter().map(|l| l.1.as_str()).collect();
+    let text = text.join("\n");
+    let text = text.trim_end();
+    (!text.is_empty()).then(|| text.to_owned())
 }
 
 fn lock(shared: &Mutex<Shared>) -> MutexGuard<'_, Shared> {
@@ -201,6 +227,13 @@ impl Session {
         let (sender, receiver) = mpsc::channel();
         self.requests.send(Request::Record(target, sender)).map_err(|_| "La sesión ha terminado".to_owned())?;
         receiver.recv_timeout(Duration::from_secs(2)).map_err(|_| "La sesión no contesta".to_owned())?
+    }
+
+    /// Salida de la última orden; necesita la integración de la shell.
+    pub fn last_output(&self) -> Option<String> {
+        let (sender, receiver) = mpsc::channel();
+        self.requests.send(Request::LastOutput(sender)).ok()?;
+        receiver.recv_timeout(Duration::from_secs(2)).ok()?
     }
 
     pub fn input(&self, bytes: Vec<u8>) {
@@ -363,6 +396,9 @@ impl<W: Fn()> Worker<W> {
             }
             Request::Text(reply) => {
                 let _ = reply.send(join_history(&engine.history()));
+            }
+            Request::LastOutput(reply) => {
+                let _ = reply.send(last_output(&engine.history()));
             }
             Request::Record(target, reply) => {
                 self.recorder = None;
@@ -529,5 +565,28 @@ mod notice_tests {
         assert_eq!(finished_notice(Duration::from_secs(45)).as_deref(), Some("Orden terminada (45 s)"));
         assert_eq!(finished_notice(Duration::from_secs(125)).as_deref(), Some("Orden terminada (2 min 5 s)"));
         assert_eq!(finished_notice(Duration::from_secs(3720)).as_deref(), Some("Orden terminada (1 h 2 min)"));
+    }
+}
+
+#[cfg(test)]
+mod output_tests {
+    use super::*;
+    use tty_vt::HistoryLine;
+
+    fn line(text: &str, prompt: bool) -> HistoryLine {
+        HistoryLine { text: text.into(), prompt, wrapped: false }
+    }
+
+    #[test]
+    fn salida_de_la_ultima_orden_con_prompt_de_dos_lineas() {
+        let lines = [
+            line("╭ ~", true), line("╰ ❯ ls", false), line("a.txt", false), line("b.txt", false),
+            line("╭ ~", true), line("╰ ❯ nmap 10.0.0.5", false),
+            HistoryLine { text: "PORT   STATE ".into(), prompt: false, wrapped: true }, line("SERVICE", false), line("22/tcp open", false), line("", false),
+            line("╭ ~", true), line("╰ ❯ ", false), line("", false),
+        ];
+        assert_eq!(last_output(&lines).as_deref(), Some("PORT   STATE SERVICE\n22/tcp open"));
+        assert_eq!(last_output(&lines[..4]), None, "sin prompt anterior no hay orden terminada");
+        assert_eq!(last_output(&[line("$ true", true), line("$ ", true)]), None, "una orden sin salida");
     }
 }

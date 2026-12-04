@@ -1663,6 +1663,46 @@ impl App {
         }
     }
 
+    fn copy_last_output(&mut self) {
+        let Some(output) = self.focused_pane().and_then(|p| p.session.last_output()) else {
+            self.notify("No hay salida que copiar (hace falta la integración de la shell)");
+            return;
+        };
+        let lines = output.lines().count();
+        match arboard::Clipboard::new().and_then(|mut c| c.set_text(output)) {
+            Ok(()) => self.notify(format!("Salida copiada ({lines} líneas)")),
+            Err(error) => self.notify(format!("No se pudo copiar: {error}")),
+        }
+    }
+
+    /// Transforma la selección del panel, o el portapapeles si no hay, y copia el resultado.
+    fn transform(&mut self, action: Action) {
+        use tty_core::transform as t;
+        let selected = self.focused_pane().and_then(|p| Some(p.selector.selection?.text(&p.frame))).filter(|s| !s.is_empty());
+        let Some(input) = selected.or_else(|| arboard::Clipboard::new().and_then(|mut c| c.get_text()).ok()).filter(|s| !s.is_empty()) else {
+            self.notify("Selecciona texto o cópialo antes");
+            return;
+        };
+        let result = match action {
+            Action::ToBase64 => Some(t::base64_encode(input.as_bytes())),
+            Action::FromBase64 => t::base64_decode(input.trim()).map(t::readable),
+            Action::ToUrl => Some(t::url_encode(&input)),
+            Action::FromUrl => t::url_decode(input.trim()).map(t::readable),
+            Action::ToHex => Some(t::hex_encode(input.as_bytes())),
+            Action::FromHex => t::hex_decode(input.trim()).map(t::readable),
+            _ => sha256(input.as_bytes()),
+        };
+        let Some(result) = result else {
+            self.notify("El texto no tiene ese formato");
+            return;
+        };
+        let shown: String = result.chars().filter(|c| !c.is_control()).take(80).collect();
+        match arboard::Clipboard::new().and_then(|mut c| c.set_text(result)) {
+            Ok(()) => self.notify(format!("Copiado: {shown}")),
+            Err(error) => self.notify(format!("No se pudo copiar: {error}")),
+        }
+    }
+
     fn focused_folder(&self) -> Option<PathBuf> {
         self.focused_pane().and_then(|p| p.status.cwd.clone().or_else(|| p.start_dir.clone()))
     }
@@ -1914,6 +1954,10 @@ impl App {
                 self.notify(if self.broadcast { "Escribiendo en todos los paneles" } else { "Cada panel recibe solo lo suyo" });
             }
             Action::Record => self.toggle_recording(),
+            Action::CopyLastOutput => self.copy_last_output(),
+            Action::ToBase64 | Action::FromBase64 | Action::ToUrl | Action::FromUrl | Action::ToHex | Action::FromHex | Action::Sha256 => {
+                self.transform(action);
+            }
             Action::RevealFolder => self.reveal_folder(),
             Action::CopyFolder => self.copy_folder(),
             Action::ToggleMaximize => {
@@ -2110,6 +2154,7 @@ impl App {
             Some('t') if shift => Some(Action::ReopenTab),
             Some('i') if shift => Some(Action::Broadcast),
             Some('r') if shift => Some(Action::Record),
+            Some('o') if shift => Some(Action::CopyLastOutput),
             Some('t') => Some(Action::NewTab),
             Some('d') if shift => Some(Action::SplitDown),
             Some('d') => Some(Action::SplitRight),
@@ -3161,4 +3206,18 @@ impl ApplicationHandler<Event> for App {
             _ => {}
         }
     }
+}
+
+/// SHA-256 con la herramienta del sistema, sin dependencias nuevas.
+fn sha256(data: &[u8]) -> Option<String> {
+    use std::io::Write as _;
+    let mut child = std::process::Command::new("/usr/bin/shasum")
+        .args(["-a", "256"])
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .spawn()
+        .ok()?;
+    child.stdin.take()?.write_all(data).ok()?;
+    let output = child.wait_with_output().ok()?;
+    String::from_utf8(output.stdout).ok()?.split_whitespace().next().map(str::to_owned)
 }

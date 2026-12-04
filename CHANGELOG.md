@@ -1,5 +1,13 @@
 # Historial de iNexoTTY
 
+## v0.25 — sin publicar
+
+**Afecta a macOS**
+
+**Añadido**
+- **Copiar la salida de la última orden** (⇧⌘O): sin el prompt ni la orden, también con prompts de varias líneas. Necesita la integración de zsh.
+- **Codificar y decodificar** en la paleta: Base64 (también la variante para URL), URL y hexadecimal (admite `0x` y `\x`), y SHA-256. Usa la selección o, si no hay, el portapapeles; el resultado se copia.
+
 ## v0.24 — 2026-12-04
 
 **Afecta a macOS**

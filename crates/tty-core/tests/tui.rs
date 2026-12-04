@@ -377,3 +377,12 @@ fn grabar_un_panel_deja_texto_plano() {
     assert_eq!(std::fs::read_to_string(&path).unwrap(), "# prueba\n\nnmap terminado\n");
     std::fs::remove_dir_all(dir).unwrap();
 }
+
+#[test]
+fn copiar_la_salida_de_la_ultima_orden_real() {
+    // Simula la integración: marca de prompt, orden, salida y prompt nuevo.
+    let script = "printf '\\033]133;A\\007$ ls\\nuno\\ndos\\n\\033]133;A\\007$ '; read x";
+    let mut t = Terminal::run(script);
+    t.see("dos");
+    t.wait("salida", |t| t.session.last_output().as_deref() == Some("uno\ndos"));
+}
