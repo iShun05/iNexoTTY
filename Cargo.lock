@@ -2703,7 +2703,7 @@ dependencies = [
 
 [[package]]
 name = "tty-app"
-version = "0.20.0"
+version = "0.21.0"
 dependencies = [
  "arboard",
  "global-hotkey",
@@ -2726,7 +2726,7 @@ dependencies = [
 
 [[package]]
 name = "tty-assistant"
-version = "0.20.0"
+version = "0.21.0"
 dependencies = [
  "libc",
  "serde",
@@ -2736,7 +2736,7 @@ dependencies = [
 
 [[package]]
 name = "tty-bench"
-version = "0.20.0"
+version = "0.21.0"
 dependencies = [
  "tty-core",
  "tty-pty",
@@ -2747,7 +2747,7 @@ dependencies = [
 
 [[package]]
 name = "tty-config"
-version = "0.20.0"
+version = "0.21.0"
 dependencies = [
  "notify",
  "serde",
@@ -2756,7 +2756,7 @@ dependencies = [
 
 [[package]]
 name = "tty-core"
-version = "0.20.0"
+version = "0.21.0"
 dependencies = [
  "crossbeam-channel",
  "serde",
@@ -2769,7 +2769,7 @@ dependencies = [
 
 [[package]]
 name = "tty-pty"
-version = "0.20.0"
+version = "0.21.0"
 dependencies = [
  "crossbeam-channel",
  "libc",
@@ -2778,7 +2778,7 @@ dependencies = [
 
 [[package]]
 name = "tty-render"
-version = "0.20.0"
+version = "0.21.0"
 dependencies = [
  "glyphon",
  "png",
@@ -2792,11 +2792,11 @@ dependencies = [
 
 [[package]]
 name = "tty-vt"
-version = "0.20.0"
+version = "0.21.0"
 
 [[package]]
 name = "tty-vt-alacritty"
-version = "0.20.0"
+version = "0.21.0"
 dependencies = [
  "alacritty_terminal",
  "tty-vt",
@@ -2804,7 +2804,7 @@ dependencies = [
 
 [[package]]
 name = "tty-vt-ghostty"
-version = "0.20.0"
+version = "0.21.0"
 dependencies = [
  "libghostty-vt",
  "tty-vt",

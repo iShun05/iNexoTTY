@@ -3,7 +3,7 @@
 <p align="center">Terminal nativa, rápida y modular, escrita en Rust, con libghostty-vt y dibujo por GPU.</p>
 <p align="center">[iNexo](https://github.com/iShun05/Nexo) · **iNexoTTY** · [iRelevo](https://github.com/iShun05/iRelevo)</p>
 <p align="center"><img src="docs/captura.png" width="900" alt="iNexoTTY con datos de ejemplo"></p>
-**Versión actual:** v0.20 · **Plataforma publicada:** macOS 13 o posterior, Apple Silicon (probada en macOS 27.2.1). Linux y Windows llegan en la fase 2.
+**Versión actual:** v0.21 · **Plataforma publicada:** macOS 13 o posterior, Apple Silicon (probada en macOS 27.2.1). Linux y Windows llegan en la fase 2.
 
 ## Descargar e instalar
 1. Descarga [iNexoTTY.zip](https://github.com/iShun05/iNexoTTY/releases/latest/download/iNexoTTY.zip).
@@ -37,7 +37,7 @@
 
 ## Ollama, modelos locales y consumo
 
-**Ollama** aparece en **Nueva sesión** junto a los demás agentes, con la letra O (también en la paleta: «Nueva sesión de Ollama»). Abre una terminal de chat con tus modelos locales de un Ollama activo en `127.0.0.1:11434`. Con más de un modelo instalado, el propio chat te deja elegir (`/modelo` lo cambia cuando quieras).
+**Ollama** aparece en **Nueva sesión** junto a los demás agentes, con la letra O (también en la paleta: «Nueva sesión de Ollama»). Abre una terminal de chat con tus modelos locales de un Ollama activo en `127.0.0.1:11434`. Con más de un modelo instalado, el propio chat te deja elegir (`/modelo` lo cambia cuando quieras). El chat usa hasta 8192 tokens de contexto.
 
 Cada terminal de chat tiene sus ajustes, independientes de las demás. Se cambian con el botón **⋯** de su sesión en la barra o en el chat con `/internet`, `/equipo` y `/plugins` (sin argumento se invierten; también `on`/`off`). Se aplican al siguiente mensaje:
 
@@ -169,7 +169,8 @@ Con `INEXOTTY_SIGN_IDENTITY` se firma con tu certificado; sin ella, de forma loc
 ## Versiones y código fuente
 | Versión | Fecha | Cambios | Código |
 |---|---|---|---|
-| [`v0.20`](https://github.com/iShun05/iNexoTTY/releases/tag/v0.20) **(actual)** | 2026-12-04 | Ollama como agente, ajustes por terminal y consumo con gráficos | [Ver código](https://github.com/iShun05/iNexoTTY/tree/v0.20) · [ZIP](https://github.com/iShun05/iNexoTTY/archive/refs/tags/v0.20.zip) |
+| [`v0.21`](https://github.com/iShun05/iNexoTTY/releases/tag/v0.21) **(actual)** | 2026-12-04 | Más contexto para los modelos locales | [Ver código](https://github.com/iShun05/iNexoTTY/tree/v0.21) · [ZIP](https://github.com/iShun05/iNexoTTY/archive/refs/tags/v0.21.zip) |
+| [`v0.20`](https://github.com/iShun05/iNexoTTY/releases/tag/v0.20) | 2026-12-04 | Ollama como agente, ajustes por terminal y consumo con gráficos | [Ver código](https://github.com/iShun05/iNexoTTY/tree/v0.20) · [ZIP](https://github.com/iShun05/iNexoTTY/archive/refs/tags/v0.20.zip) |
 | [`v0.19`](https://github.com/iShun05/iNexoTTY/releases/tag/v0.19) | 2026-12-01 | Pestañas, barra lateral y consumo más legibles | [Ver código](https://github.com/iShun05/iNexoTTY/tree/v0.19) · [ZIP](https://github.com/iShun05/iNexoTTY/archive/refs/tags/v0.19.zip) |
 | [`v0.18`](https://github.com/iShun05/iNexoTTY/releases/tag/v0.18) | 2026-12-01 | Modelos locales, consumo y búsqueda mejorada | [Ver código](https://github.com/iShun05/iNexoTTY/tree/v0.18) · [ZIP](https://github.com/iShun05/iNexoTTY/archive/refs/tags/v0.18.zip) |
 | [`v0.17`](https://github.com/iShun05/iNexoTTY/releases/tag/v0.17) | 2026-12-01 | Arranque más rápido | [Ver código](https://github.com/iShun05/iNexoTTY/tree/v0.17) · [ZIP](https://github.com/iShun05/iNexoTTY/archive/refs/tags/v0.17.zip) |

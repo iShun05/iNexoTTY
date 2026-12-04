@@ -1,5 +1,19 @@
 # Historial de iNexoTTY
 
+## v0.21 — 2026-12-04
+
+**Afecta a macOS**
+
+**Mejorado**
+- **Más memoria de conversación en los modelos locales:** el chat pide a Ollama 8192 tokens de contexto en lugar de los 4096 por defecto (o el máximo del modelo, si es menor). Las instrucciones y herramientas ocupan unos 2000–2500.
+
+**Límites conocidos**
+- Con `qwen3:4b-agente` en un Mac de 16 GB, la memoria del modelo pasa de 2,96 a 3,55 GiB. 16384 se descartó porque subía a 4,71 GiB.
+- Una conversación larga puede superar igualmente el contexto.
+
+**Archivos y pruebas**
+- `crates/tty-assistant/src/lib.rs`. Pruebas y clippy sin fallos, 26 comprobaciones con Ollama simulado y modelo real (`/api/ps` informa 8192).
+
 ## v0.20 — 2026-12-04
 
 **Afecta a macOS**

@@ -153,6 +153,20 @@ pub enum Step {
 
 const DENIED: &str = "El usuario no ha autorizado esta acción";
 
+/// Contexto que se pide a Ollama. Su valor por defecto (4096) se queda corto: las
+/// instrucciones y los esquemas de las herramientas ya ocupan unos 2500 tokens.
+const CONTEXT_TOKENS: u64 = 8_192;
+
+/// Contexto a pedir según la respuesta de `/api/show`, sin pasar del máximo del modelo.
+fn context_window(info: &Value) -> u64 {
+    let model_info = &info["model_info"];
+    model_info["general.architecture"]
+        .as_str()
+        .and_then(|arch| model_info[format!("{arch}.context_length")].as_u64())
+        .filter(|&max| max > 0)
+        .map_or(CONTEXT_TOKENS, |max| max.min(CONTEXT_TOKENS))
+}
+
 pub struct Chat {
     model: String,
     messages: Vec<Value>,
@@ -319,9 +333,11 @@ impl Chat {
             messages.insert(0, json!({"role":"system", "content": system_prompt(workspace)}));
         }
         messages.push(json!({"role":"user", "content":text}));
+        let num_ctx = api("/api/show", Some(&json!({"model": format!("{}:local", self.model)})))
+            .map_or(CONTEXT_TOKENS, |info| context_window(&info));
         for round in 1..=5 {
             steps(Step::Thinking { round });
-            let mut request = json!({"model": format!("{}:local", self.model), "messages": messages, "stream": true});
+            let mut request = json!({"model": format!("{}:local", self.model), "messages": messages, "stream": true, "options": {"num_ctx": num_ctx}});
             let tools = tools_schema(&self.settings, self.servers.as_ref());
             if !tools.is_empty() {
                 request["tools"] = Value::Array(tools);
@@ -1461,6 +1477,14 @@ mod tests {
         assert!(calls > 0, "el modelo no propuso ninguna herramienta");
         assert!(unload.is_ok(), "{unload:?}");
         assert!(chat.usage.generated > 0);
+    }
+    #[test]
+    fn el_contexto_pedido_no_pasa_del_maximo_del_modelo() {
+        let info = |max: u64| json!({"model_info": {"general.architecture": "qwen3", "qwen3.context_length": max}});
+        assert_eq!(context_window(&info(262_144)), 8_192);
+        assert_eq!(context_window(&info(2_048)), 2_048);
+        assert_eq!(context_window(&info(0)), 8_192);
+        assert_eq!(context_window(&json!({})), 8_192);
     }
     #[test]
     fn solo_se_admiten_direcciones_de_este_equipo() {
