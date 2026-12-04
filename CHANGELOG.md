@@ -1,6 +1,6 @@
 # Historial de iNexoTTY
 
-## v0.25 — sin publicar
+## v0.25 — 2026-12-04
 
 **Afecta a macOS**
 
@@ -13,6 +13,9 @@
 **Rendimiento**
 - Sin agentes abiertos no se leen los registros de Claude Code y Codex cada 3 s, y el consumo se muestrea cada 20 s en lugar de 5 cuando nadie lo mira.
 - Medido con el equipo cargado (carga 6–10): arranque 161 ms, volcado de 200 MB a 345 MB/s, reposo 0,22 % de CPU con un panel y 0,47 % con barra y dos paneles. El perfil en reposo solo muestra esperas.
+
+**Archivos y pruebas**
+- `crates/tty-core/src/{transform,links,session,palette}.rs`, `crates/tty-app/src/window.rs`. Pruebas y clippy sin fallos, incluida la salida de la última orden con un PTY real. Sin probar a mano en la ventana.
 
 ## v0.24 — 2026-12-04
 

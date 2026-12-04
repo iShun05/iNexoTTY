@@ -3,7 +3,7 @@
 <p align="center">Terminal nativa, rápida y modular, escrita en Rust, con libghostty-vt y dibujo por GPU.</p>
 <p align="center">[iNexo](https://github.com/iShun05/Nexo) · **iNexoTTY** · [iRelevo](https://github.com/iShun05/iRelevo)</p>
 <p align="center"><img src="docs/captura.png" width="900" alt="iNexoTTY con datos de ejemplo"></p>
-**Versión actual:** v0.24 · **Plataforma publicada:** macOS 13 o posterior, Apple Silicon (probada en macOS 27.2.1). Linux y Windows llegan en la fase 2.
+**Versión actual:** v0.25 · **Plataforma publicada:** macOS 13 o posterior, Apple Silicon (probada en macOS 27.2.1). Linux y Windows llegan en la fase 2.
 
 ## Descargar e instalar
 1. Descarga [iNexoTTY.zip](https://github.com/iShun05/iNexoTTY/releases/latest/download/iNexoTTY.zip).
@@ -178,7 +178,8 @@ Con `INEXOTTY_SIGN_IDENTITY` se firma con tu certificado; sin ella, de forma loc
 ## Versiones y código fuente
 | Versión | Fecha | Cambios | Código |
 |---|---|---|---|
-| [`v0.24`](https://github.com/iShun05/iNexoTTY/releases/tag/v0.24) **(actual)** | 2026-12-04 | Escribir en todos los paneles, grabar paneles y barra despejada | [Ver código](https://github.com/iShun05/iNexoTTY/tree/v0.24) · [ZIP](https://github.com/iShun05/iNexoTTY/archive/refs/tags/v0.24.zip) |
+| [`v0.25`](https://github.com/iShun05/iNexoTTY/releases/tag/v0.25) **(actual)** | 2026-12-04 | Salida de la última orden, codificar y decodificar, copiar IP y hashes | [Ver código](https://github.com/iShun05/iNexoTTY/tree/v0.25) · [ZIP](https://github.com/iShun05/iNexoTTY/archive/refs/tags/v0.25.zip) |
+| [`v0.24`](https://github.com/iShun05/iNexoTTY/releases/tag/v0.24) | 2026-12-04 | Escribir en todos los paneles, grabar paneles y barra despejada | [Ver código](https://github.com/iShun05/iNexoTTY/tree/v0.24) · [ZIP](https://github.com/iShun05/iNexoTTY/archive/refs/tags/v0.24.zip) |
 | [`v0.23`](https://github.com/iShun05/iNexoTTY/releases/tag/v0.23) | 2026-12-04 | Aviso de órdenes largas, reabrir lo cerrado y carpeta del panel | [Ver código](https://github.com/iShun05/iNexoTTY/tree/v0.23) · [ZIP](https://github.com/iShun05/iNexoTTY/archive/refs/tags/v0.23.zip) |
 | [`v0.22`](https://github.com/iShun05/iNexoTTY/releases/tag/v0.22) | 2026-12-04 | Saltar a quien te necesita, ampliar paneles y mejor chat local | [Ver código](https://github.com/iShun05/iNexoTTY/tree/v0.22) · [ZIP](https://github.com/iShun05/iNexoTTY/archive/refs/tags/v0.22.zip) |
 | [`v0.21`](https://github.com/iShun05/iNexoTTY/releases/tag/v0.21) | 2026-12-04 | Más contexto para los modelos locales | [Ver código](https://github.com/iShun05/iNexoTTY/tree/v0.21) · [ZIP](https://github.com/iShun05/iNexoTTY/archive/refs/tags/v0.21.zip) |
