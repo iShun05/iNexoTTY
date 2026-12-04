@@ -792,6 +792,11 @@ impl App {
     }
 
     /// Lee en segundo plano los tokens recientes de los registros de los agentes.
+    /// Algún panel tiene un agente o un chat local: entonces se ven el medidor y el consumo.
+    fn has_agents(&self) -> bool {
+        self.panes.values().any(|p| p.agent.is_some() || p.local_model.is_some())
+    }
+
     fn sample_meter(&mut self) {
         let (home, proxy) = (self.home.clone(), self.proxy.clone());
         std::thread::spawn(move || {
@@ -3100,14 +3105,16 @@ impl ApplicationHandler<Event> for App {
         }
         if !self.bench && (self.config.usage_history || self.sidebar) && !self.panes.is_empty() {
             if self.telemetry_at.is_none_or(|at| at <= Instant::now()) {
-                self.telemetry_at = Some(Instant::now() + Duration::from_secs(5));
+                // A la vista, cada 5 s; si nadie mira el consumo basta con cada 20 s.
+                let watching = self.usage.is_some() || (self.sidebar && self.has_agents());
+                self.telemetry_at = Some(Instant::now() + Duration::from_secs(if watching { 5 } else { 20 }));
                 self.sample_usage();
             }
         } else {
             self.telemetry_at = None;
         }
-        // El medidor de la barra se renueva cada pocos segundos mientras la barra está a la vista.
-        if self.sidebar && !self.bench {
+        // El medidor de la barra se renueva cada pocos segundos mientras se ve (con algún agente).
+        if self.sidebar && !self.bench && self.has_agents() {
             if self.meter_at.is_none_or(|at| at <= Instant::now()) {
                 self.meter_at = Some(Instant::now() + Duration::from_secs(3));
                 self.sample_meter();
