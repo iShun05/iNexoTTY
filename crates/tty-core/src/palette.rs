@@ -51,12 +51,13 @@ pub enum Action {
     Sha256,
     SetTarget,
     SetLhost,
+    SendToAgent,
     /// Fragmento por su posición en la lista de la paleta.
     Snippet(usize),
 }
 
 /// Orden, nombre visible y atajo de macOS.
-pub const ACTIONS: [(Action, &str, &str); 49] = [
+pub const ACTIONS: [(Action, &str, &str); 50] = [
     (Action::NewTab, "Nueva pestaña", "⌘T"),
     (Action::SplitRight, "Dividir a la derecha", "⌘D"),
     (Action::SplitDown, "Dividir abajo", "⇧⌘D"),
@@ -106,6 +107,7 @@ pub const ACTIONS: [(Action, &str, &str); 49] = [
     (Action::Sha256, "Calcular SHA-256", ""),
     (Action::SetTarget, "Fijar la IP del objetivo ($IP) con la selección", ""),
     (Action::SetLhost, "Fijar tu IP ($LHOST) con la selección", ""),
+    (Action::SendToAgent, "Enviar la selección o la última salida a un agente", "⇧⌘E"),
 ];
 
 /// Minúsculas sin tildes, para que «pestana» encuentre «Pestaña».
@@ -192,7 +194,7 @@ mod tests {
     fn seleccion_circular_y_reinicio() {
         let mut p = Palette::default();
         p.step(-1);
-        assert_eq!(p.chosen(), Some(Action::SetLhost));
+        assert_eq!(p.chosen(), Some(Action::SendToAgent));
         let mut p = Palette { snippets: vec!["nmap".into()], ..Palette::default() };
         p.edit(|q| q.push_str("fragmento nmap"));
         assert_eq!(p.chosen(), Some(Action::Snippet(0)));

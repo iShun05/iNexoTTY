@@ -1,5 +1,12 @@
 # Historial de iNexoTTY
 
+## v0.27 — sin publicar
+
+**Afecta a macOS**
+
+**Añadido**
+- **Enviar a un agente** (⇧⌘E y paleta): pega en el panel de un agente la selección, o la salida de la última orden, como bloque de código y sin pulsar Intro, para que añadas tu pregunta. Elige el agente que espera o, si no, el que lleva más tiempo quieto.
+
 ## v0.26 — 2026-12-04
 
 **Afecta a macOS**

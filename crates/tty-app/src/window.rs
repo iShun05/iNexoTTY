@@ -1739,6 +1739,38 @@ impl App {
         self.lab_vars.insert(name.to_owned(), value);
     }
 
+    /// Pega en el panel de un agente la selección o la salida de la última orden, sin
+    /// pulsar Intro: el usuario añade su pregunta y la envía. Va al agente que espera, o al primero.
+    fn send_to_agent(&mut self) {
+        let Some(from) = self.workspace.focused() else { return };
+        let selected = self.panes.get(&from).and_then(|p| Some(p.selector.selection?.text(&p.frame))).filter(|s| !s.trim().is_empty());
+        let Some(text) = selected.or_else(|| self.panes.get(&from)?.session.last_output()) else {
+            self.notify("Selecciona texto o ejecuta una orden antes (hace falta la integración de la shell)");
+            return;
+        };
+        let target = self
+            .workspace
+            .tabs
+            .iter()
+            .flat_map(|t| t.panes())
+            .filter(|id| *id != from)
+            .filter_map(|id| Some((id, self.panes.get(&id)?)))
+            .filter(|(_, p)| p.agent.is_some() || p.local_model.is_some())
+            .min_by_key(|(_, p)| (p.agent_state != Some(AgentState::Waiting), p.since))
+            .map(|(id, _)| id);
+        let Some(target) = target else {
+            self.notify("No hay ningún agente abierto (Nueva sesión en la barra)");
+            return;
+        };
+        // Bloque de código para que el agente distinga la salida de la pregunta.
+        let block = format!("\n```\n{}\n```\n", text.trim_end());
+        self.go_to(target);
+        let Some(modes) = self.panes.get(&target).map(|p| p.status.modes) else { return };
+        self.send(encode_paste(&block, modes));
+        let name = self.panes.get(&target).and_then(|p| p.agent).map_or("el chat local", Agent::name);
+        self.notify(format!("Enviado a {name} ({} líneas) · escribe tu pregunta", text.lines().count()));
+    }
+
     fn copy_last_output(&mut self) {
         let Some(output) = self.focused_pane().and_then(|p| p.session.last_output()) else {
             self.notify("No hay salida que copiar (hace falta la integración de la shell)");
@@ -2032,6 +2064,7 @@ impl App {
             Action::Record => self.toggle_recording(),
             Action::CopyLastOutput => self.copy_last_output(),
             Action::SetTarget => self.set_lab_var("IP"),
+            Action::SendToAgent => self.send_to_agent(),
             Action::SetLhost => self.set_lab_var("LHOST"),
             Action::Snippet(index) => self.write_snippet(index),
             Action::ToBase64 | Action::FromBase64 | Action::ToUrl | Action::FromUrl | Action::ToHex | Action::FromHex | Action::Sha256 => {
@@ -2234,6 +2267,7 @@ impl App {
             Some('i') if shift => Some(Action::Broadcast),
             Some('r') if shift => Some(Action::Record),
             Some('o') if shift => Some(Action::CopyLastOutput),
+            Some('e') if shift => Some(Action::SendToAgent),
             Some('t') => Some(Action::NewTab),
             Some('d') if shift => Some(Action::SplitDown),
             Some('d') => Some(Action::SplitRight),

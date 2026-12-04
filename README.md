@@ -94,6 +94,7 @@ La búsqueda reconoce frases partidas por el ancho del panel. Si hay un programa
 | ⇧⌘I | escribir en todos los paneles de la pestaña |
 | ⇧⌘R | grabar el panel en un texto de Descargas |
 | ⇧⌘O | copiar la salida de la última orden |
+| ⇧⌘E | enviar la selección o la última salida a un agente |
 | ⌘ + clic | abrir enlace o mostrar archivo |
 | ⌘B | barra de sesiones |
 | ⌘F | buscar (⏎ anterior, ⇧⏎ siguiente, Esc salir) |
