@@ -169,7 +169,8 @@ Con `INEXOTTY_SIGN_IDENTITY` se firma con tu certificado; sin ella, de forma loc
 ## Versiones y código fuente
 | Versión | Fecha | Cambios | Código |
 |---|---|---|---|
-| [`v0.19`](https://github.com/iShun05/iNexoTTY/releases/tag/v0.19) **(actual)** | 2026-12-01 | Pestañas, barra lateral y consumo más legibles | [Ver código](https://github.com/iShun05/iNexoTTY/tree/v0.19) · [ZIP](https://github.com/iShun05/iNexoTTY/archive/refs/tags/v0.19.zip) |
+| [`v0.20`](https://github.com/iShun05/iNexoTTY/releases/tag/v0.20) **(actual)** | 2026-12-04 | Ollama como agente, ajustes por terminal y consumo con gráficos | [Ver código](https://github.com/iShun05/iNexoTTY/tree/v0.20) · [ZIP](https://github.com/iShun05/iNexoTTY/archive/refs/tags/v0.20.zip) |
+| [`v0.19`](https://github.com/iShun05/iNexoTTY/releases/tag/v0.19) | 2026-12-01 | Pestañas, barra lateral y consumo más legibles | [Ver código](https://github.com/iShun05/iNexoTTY/tree/v0.19) · [ZIP](https://github.com/iShun05/iNexoTTY/archive/refs/tags/v0.19.zip) |
 | [`v0.18`](https://github.com/iShun05/iNexoTTY/releases/tag/v0.18) | 2026-12-01 | Modelos locales, consumo y búsqueda mejorada | [Ver código](https://github.com/iShun05/iNexoTTY/tree/v0.18) · [ZIP](https://github.com/iShun05/iNexoTTY/archive/refs/tags/v0.18.zip) |
 | [`v0.17`](https://github.com/iShun05/iNexoTTY/releases/tag/v0.17) | 2026-12-01 | Arranque más rápido | [Ver código](https://github.com/iShun05/iNexoTTY/tree/v0.17) · [ZIP](https://github.com/iShun05/iNexoTTY/archive/refs/tags/v0.17.zip) |
 | [`v0.16`](https://github.com/iShun05/iNexoTTY/releases/tag/v0.16) | 2026-12-01 | Menos CPU con salida continua | [Ver código](https://github.com/iShun05/iNexoTTY/tree/v0.16) · [ZIP](https://github.com/iShun05/iNexoTTY/archive/refs/tags/v0.16.zip) |

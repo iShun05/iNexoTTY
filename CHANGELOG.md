@@ -1,6 +1,6 @@
 # Historial de iNexoTTY
 
-## v0.20 — 2026-12-02
+## v0.20 — 2026-12-04
 
 **Afecta a macOS**
 
@@ -25,7 +25,8 @@
 **Límites conocidos**
 
 - La búsqueda integrada cubre Wikipedia y respuestas instantáneas; una búsqueda web completa se consigue con un plugin MCP de búsqueda.
-- El chat completo (modelo, ajustes, MCP y permisos) se probó contra un Ollama simulado con el mismo protocolo HTTP y un servidor MCP real; las pruebas con un modelo real siguen siendo manuales (`cargo test -- --ignored`).
+- Probado contra un Ollama simulado con un servidor MCP real (26 comprobaciones) y con un modelo real (`qwen3:4b-agente`): respuesta, medidor en vivo, crear un archivo, moverlo a la Papelera y buscar en Wikipedia. La interfaz se revisó solo en parte: apertura, iconos alineados y arranque de la sesión de Ollama.
+- Con un modelo cargado con 4096 tokens de contexto, las instrucciones y herramientas ocupan más de la mitad (unos 2000–2500), así que queda poco para la conversación.
 - Los registros de Claude Code y Codex llegan al terminar cada respuesta, no palabra a palabra; Gemini, Antigravity y opencode no tienen cifras legibles todavía.
 - Los ajustes independientes por terminal solo existen para los chats de Ollama; una shell normal ofrece renombrar, consumo y cierre.
 
