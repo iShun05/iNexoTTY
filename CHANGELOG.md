@@ -1,12 +1,18 @@
 # Historial de iNexoTTY
 
-## v0.27 — sin publicar
+## v0.27 — 2026-12-04
 
 **Afecta a macOS**
 
 **Añadido**
 - **Enviar a un agente** (⇧⌘E y paleta): pega en el panel de un agente la selección, o la salida de la última orden, como bloque de código y sin pulsar Intro, para que añadas tu pregunta. Elige el agente que espera o, si no, el que lleva más tiempo quieto.
 - **Hipervínculos OSC 8:** ⌘ + clic abre los enlaces que marcan los programas (Claude Code, `ls --hyperlink`, gcc…), aunque el texto visible no sea la dirección. Solo `http`, `https`, `mailto` y rutas locales que existen.
+
+**Rendimiento**
+- Sin pérdida: volcado de 200 MB a 364 MB/s y arranque de 168 ms, con el equipo cargado (carga 10).
+
+**Archivos y pruebas**
+- `crates/tty-vt/src/lib.rs`, `crates/tty-vt-ghostty/src/lib.rs`, `crates/tty-core/src/{links,session,palette}.rs`, `crates/tty-app/src/window.rs`. Pruebas y clippy sin fallos, incluido un enlace OSC 8 real en un PTY. Sin probar a mano en la ventana.
 
 ## v0.26 — 2026-12-04
 

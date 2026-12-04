@@ -3,7 +3,7 @@
 <p align="center">Terminal nativa, rápida y modular, escrita en Rust, con libghostty-vt y dibujo por GPU.</p>
 <p align="center">[iNexo](https://github.com/iShun05/Nexo) · **iNexoTTY** · [iRelevo](https://github.com/iShun05/iRelevo)</p>
 <p align="center"><img src="docs/captura.png" width="900" alt="iNexoTTY con datos de ejemplo"></p>
-**Versión actual:** v0.26 · **Plataforma publicada:** macOS 13 o posterior, Apple Silicon (probada en macOS 27.2.1). Linux y Windows llegan en la fase 2.
+**Versión actual:** v0.27 · **Plataforma publicada:** macOS 13 o posterior, Apple Silicon (probada en macOS 27.2.1). Linux y Windows llegan en la fase 2.
 
 ## Descargar e instalar
 1. Descarga [iNexoTTY.zip](https://github.com/iShun05/iNexoTTY/releases/latest/download/iNexoTTY.zip).
@@ -22,6 +22,7 @@
 - Pide confirmación antes de cerrar si hay un programa en marcha.
 - **Fragmentos** en la paleta (escribe «fragmento»): nmap, escucha con nc, servidor HTTP, cabeceras y ping, con `$IP`, `$LHOST` y `$PUERTO` (4444 por defecto). Se escriben sin pulsar Intro. Fija `$IP` o `$LHOST` seleccionando el valor y usando «Fijar la IP…», o en `[vars]`; añade los tuyos con `[[snippets]]` en la configuración.
 - ⌘ + clic sobre una IP (con puerto o máscara), un hash, un CVE o una MAC la copia al portapapeles.
+- ⌘ + clic abre también los hipervínculos OSC 8 que marcan los programas (Claude Code, `ls --hyperlink`…).
 - ⌘ + clic abre direcciones `http`, `https` y `mailto` y carpetas; los archivos se muestran en el Finder (nunca se ejecutan).
 - Arrastra archivos a un panel para escribir su ruta ya escapada.
 - Arrastra los separadores para cambiar el tamaño de los paneles; doble clic los iguala.
@@ -180,7 +181,8 @@ Con `INEXOTTY_SIGN_IDENTITY` se firma con tu certificado; sin ella, de forma loc
 ## Versiones y código fuente
 | Versión | Fecha | Cambios | Código |
 |---|---|---|---|
-| [`v0.26`](https://github.com/iShun05/iNexoTTY/releases/tag/v0.26) **(actual)** | 2026-12-04 | Fragmentos con $IP, $LHOST y $PUERTO | [Ver código](https://github.com/iShun05/iNexoTTY/tree/v0.26) · [ZIP](https://github.com/iShun05/iNexoTTY/archive/refs/tags/v0.26.zip) |
+| [`v0.27`](https://github.com/iShun05/iNexoTTY/releases/tag/v0.27) **(actual)** | 2026-12-04 | Enviar a un agente e hipervínculos OSC 8 | [Ver código](https://github.com/iShun05/iNexoTTY/tree/v0.27) · [ZIP](https://github.com/iShun05/iNexoTTY/archive/refs/tags/v0.27.zip) |
+| [`v0.26`](https://github.com/iShun05/iNexoTTY/releases/tag/v0.26) | 2026-12-04 | Fragmentos con $IP, $LHOST y $PUERTO | [Ver código](https://github.com/iShun05/iNexoTTY/tree/v0.26) · [ZIP](https://github.com/iShun05/iNexoTTY/archive/refs/tags/v0.26.zip) |
 | [`v0.25`](https://github.com/iShun05/iNexoTTY/releases/tag/v0.25) | 2026-12-04 | Salida de la última orden, codificar y decodificar, copiar IP y hashes | [Ver código](https://github.com/iShun05/iNexoTTY/tree/v0.25) · [ZIP](https://github.com/iShun05/iNexoTTY/archive/refs/tags/v0.25.zip) |
 | [`v0.24`](https://github.com/iShun05/iNexoTTY/releases/tag/v0.24) | 2026-12-04 | Escribir en todos los paneles, grabar paneles y barra despejada | [Ver código](https://github.com/iShun05/iNexoTTY/tree/v0.24) · [ZIP](https://github.com/iShun05/iNexoTTY/archive/refs/tags/v0.24.zip) |
 | [`v0.23`](https://github.com/iShun05/iNexoTTY/releases/tag/v0.23) | 2026-12-04 | Aviso de órdenes largas, reabrir lo cerrado y carpeta del panel | [Ver código](https://github.com/iShun05/iNexoTTY/tree/v0.23) · [ZIP](https://github.com/iShun05/iNexoTTY/archive/refs/tags/v0.23.zip) |
