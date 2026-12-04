@@ -167,6 +167,12 @@ fn context_note(used: u64, max: u64) -> String {
     format!(" · contexto {percent} %{warning}")
 }
 
+/// Caracteres de un resultado de herramienta que vuelven al modelo: unos 3000 a 4000 tokens
+/// con 8192 de contexto, para que no expulse las instrucciones ni la pregunta.
+fn tool_result_limit(num_ctx: u64) -> usize {
+    usize::try_from(num_ctx).unwrap_or(usize::MAX).saturating_mul(3) / 2
+}
+
 /// Contexto a pedir según la respuesta de `/api/show`, sin pasar del máximo del modelo.
 fn context_window(info: &Value) -> u64 {
     let model_info = &info["model_info"];
@@ -498,7 +504,7 @@ impl Chat {
                     });
                 }
                 // Limita el texto externo que se devuelve al contexto del modelo.
-                let content: String = content.chars().take(32_000).collect();
+                let content: String = content.chars().take(tool_result_limit(num_ctx)).collect();
                 messages.push(json!({"role":"tool", "tool_name":name, "content":content}));
             }
         }
@@ -600,6 +606,29 @@ fn stream_chat(body: &Value, mut on_token: impl FnMut(u64)) -> Result<Value, Str
         message["tool_calls"] = Value::Array(calls);
     }
     Ok(json!({"message": message, "prompt_eval_count": counts.0, "eval_count": counts.1}))
+}
+
+/// Texto legible de una página: sin guiones, estilos, comentarios, etiquetas ni huecos. Así
+/// cabe en el contexto del modelo. Lo que no parece HTML se devuelve igual.
+fn page_text(body: &str) -> String {
+    let lower = body.to_ascii_lowercase();
+    if !["<!doctype html", "<html", "<body"].iter().any(|mark| lower.contains(mark)) {
+        return body.to_owned();
+    }
+    let mut kept = String::with_capacity(body.len() / 2);
+    let mut at = 0;
+    // `to_ascii_lowercase` conserva las posiciones: se busca en una y se copia de la otra.
+    while let Some((start, close)) = [("<script", "</script>"), ("<style", "</style>"), ("<!--", "-->")]
+        .into_iter()
+        .filter_map(|(open, close)| lower[at..].find(open).map(|found| (at + found, close)))
+        .min_by_key(|found| found.0)
+    {
+        kept.push_str(&body[at..start]);
+        at = lower[start..].find(close).map_or(body.len(), |end| start + end + close.len());
+    }
+    kept.push_str(&body[at..]);
+    // El espacio evita que se peguen las palabras de etiquetas contiguas.
+    strip_tags(&kept.replace('<', " <")).split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
 /// Quita etiquetas HTML y entidades básicas de un fragmento de resultado.
@@ -733,7 +762,7 @@ pub fn read_web(url: &str) -> Result<String, String> {
         .ok_or("El dominio no tiene IPv4")?
         .ip();
     let resolve = format!("{host}:{port}:{ip}");
-    curl(
+    let page = curl(
         &[
             "--max-time",
             "15",
@@ -746,7 +775,8 @@ pub fn read_web(url: &str) -> Result<String, String> {
             parsed.as_str(),
         ],
         None,
-    )
+    )?;
+    Ok(page_text(&page))
 }
 
 /// Crea un archivo nuevo bajo el directorio de trabajo, sin sobrescribir.
@@ -1499,6 +1529,14 @@ mod tests {
         assert!(calls > 0, "el modelo no propuso ninguna herramienta");
         assert!(unload.is_ok(), "{unload:?}");
         assert!(chat.usage.generated > 0);
+    }
+    #[test]
+    fn una_pagina_llega_al_modelo_como_texto() {
+        let html = "<!DOCTYPE html><html><head><STYLE>p{color:red}</STYLE><script>var a='<p>no</p>';</script></head>\
+                    <body><!-- nota --><h1>Título</h1><p>Hola &amp; adiós</p><script>x()";
+        assert_eq!(page_text(html), "Título Hola & adiós");
+        assert_eq!(page_text("{\"a\": \"<b>\"}"), "{\"a\": \"<b>\"}", "lo que no es HTML no se toca");
+        assert_eq!(tool_result_limit(8_192), 12_288);
     }
     #[test]
     fn avisa_cuando_el_contexto_casi_se_llena() {

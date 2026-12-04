@@ -6,6 +6,9 @@
 - **Ir a la sesión que te necesita** (⇧⌘A y paleta): salta primero a las que pidieron atención y después a los agentes quietos, la que más lleva esperando primero.
 - **Cuánto contexto queda:** el resumen de cada respuesta del chat local indica el porcentaje ocupado y avisa a partir del 85 %.
 
+**Corregido**
+- **Una página web podía llenar todo el contexto** del modelo local, que olvidaba las instrucciones y la pregunta: llegaba el HTML crudo, hasta 32.000 caracteres. Ahora llega solo el texto, recortado según el contexto.
+
 ## v0.21 — 2026-12-04
 
 **Afecta a macOS**
