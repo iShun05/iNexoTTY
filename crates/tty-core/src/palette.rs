@@ -49,10 +49,14 @@ pub enum Action {
     ToHex,
     FromHex,
     Sha256,
+    SetTarget,
+    SetLhost,
+    /// Fragmento por su posición en la lista de la paleta.
+    Snippet(usize),
 }
 
 /// Orden, nombre visible y atajo de macOS.
-pub const ACTIONS: [(Action, &str, &str); 47] = [
+pub const ACTIONS: [(Action, &str, &str); 49] = [
     (Action::NewTab, "Nueva pestaña", "⌘T"),
     (Action::SplitRight, "Dividir a la derecha", "⌘D"),
     (Action::SplitDown, "Dividir abajo", "⇧⌘D"),
@@ -100,6 +104,8 @@ pub const ACTIONS: [(Action, &str, &str); 47] = [
     (Action::ToHex, "Codificar en hexadecimal", ""),
     (Action::FromHex, "Decodificar hexadecimal", ""),
     (Action::Sha256, "Calcular SHA-256", ""),
+    (Action::SetTarget, "Fijar la IP del objetivo ($IP) con la selección", ""),
+    (Action::SetLhost, "Fijar tu IP ($LHOST) con la selección", ""),
 ];
 
 /// Minúsculas sin tildes, para que «pestana» encuentre «Pestaña».
@@ -119,15 +125,20 @@ fn fold(text: &str) -> impl Iterator<Item = char> + '_ {
 pub struct Palette {
     pub query: String,
     pub selected: usize,
+    /// Nombres de los fragmentos que se ofrecen después de las órdenes.
+    pub snippets: Vec<String>,
 }
 
 impl Palette {
     /// Órdenes que coinciden: primero las que contienen el texto, luego sus letras en orden.
-    pub fn matches(&self) -> Vec<(Action, &'static str, &'static str)> {
+    pub fn matches(&self) -> Vec<(Action, String, &'static str)> {
         let query: String = fold(self.query.trim()).collect();
         let (mut direct, mut loose) = (Vec::new(), Vec::new());
-        for entry in ACTIONS {
-            let name: String = fold(entry.1).collect();
+        let entries = ACTIONS.iter().map(|&(a, n, k)| (a, n.to_owned(), k)).chain(
+            self.snippets.iter().enumerate().map(|(i, name)| (Action::Snippet(i), format!("Fragmento: {name}"), "")),
+        );
+        for entry in entries {
+            let name: String = fold(&entry.1).collect();
             if name.contains(&query) {
                 direct.push(entry);
             } else {
@@ -181,7 +192,10 @@ mod tests {
     fn seleccion_circular_y_reinicio() {
         let mut p = Palette::default();
         p.step(-1);
-        assert_eq!(p.chosen(), Some(Action::Sha256));
+        assert_eq!(p.chosen(), Some(Action::SetLhost));
+        let mut p = Palette { snippets: vec!["nmap".into()], ..Palette::default() };
+        p.edit(|q| q.push_str("fragmento nmap"));
+        assert_eq!(p.chosen(), Some(Action::Snippet(0)));
         p.edit(|q| q.push('c'));
         assert_eq!(p.selected, 0);
     }

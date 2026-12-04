@@ -167,6 +167,17 @@ pub struct Config {
     pub opacity: f32,
     /// Desenfoca lo que hay detrás cuando el fondo es translúcido.
     pub blur: bool,
+    /// Valores para los fragmentos: `IP`, `LHOST`, `PUERTO`…
+    pub vars: std::collections::BTreeMap<String, String>,
+    /// Fragmentos propios, además de los incluidos.
+    pub snippets: Vec<Snippet>,
+}
+
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Snippet {
+    pub name: String,
+    pub text: String,
 }
 
 impl Default for Config {
@@ -185,6 +196,8 @@ impl Default for Config {
             hotkey: String::new(),
             opacity: 1.0,
             blur: false,
+            vars: std::collections::BTreeMap::new(),
+            snippets: Vec::new(),
         }
     }
 }
@@ -204,6 +217,16 @@ pub const TEMPLATE: &str = r##"# Configuración de iNexoTTY. Se aplica al guarda
 # opacity = 1.0                       # de 0.5 a 1; fondo translúcido
 # blur = false                        # desenfoque con fondo translúcido
 # shell = ["/bin/zsh", "-l"]          # solo en ventanas nuevas
+
+# Fragmentos de la paleta: se escriben sin pulsar Intro y usan estas variables.
+# [vars]
+# IP = "10.10.11.5"
+# LHOST = "10.10.14.2"
+# PUERTO = "4444"
+#
+# [[snippets]]
+# name = "Mi escaneo"
+# text = "nmap -sV -oN escaneo_$IP.txt $IP"
 
 [font]
 # family = "Menlo"
@@ -279,6 +302,16 @@ pub fn watch(path: &Path, changed: impl Fn() + Send + 'static) -> Option<notify:
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn variables_y_fragmentos_propios() {
+        let config = parse("[vars]\nIP = \"10.10.11.5\"\n\n[[snippets]]\nname = \"Escaneo\"\ntext = \"nmap $IP\"\n").unwrap();
+        assert_eq!(config.vars["IP"], "10.10.11.5");
+        assert_eq!(config.snippets, vec![Snippet { name: "Escaneo".into(), text: "nmap $IP".into() }]);
+        assert!(parse("[[snippets]]\nname = \"x\"\n").is_err(), "falta el texto");
+        let template: String = TEMPLATE.lines().map(|l| l.strip_prefix("# ").filter(|r| r.starts_with("[vars]") || r.starts_with("IP =") || r.starts_with("LHOST") || r.starts_with("PUERTO") || r.starts_with("[[snippets]]") || r.starts_with("name =") || r.starts_with("text =")).unwrap_or(l)).collect::<Vec<_>>().join("\n");
+        assert_eq!(parse(&template).unwrap().snippets.len(), 1, "el ejemplo de la plantilla funciona");
+    }
 
     #[test]
     fn opacidad_con_limites() {

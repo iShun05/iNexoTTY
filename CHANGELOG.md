@@ -1,5 +1,14 @@
 # Historial de iNexoTTY
 
+## v0.26 — sin publicar
+
+**Afecta a macOS**
+
+**Añadido**
+- **Fragmentos de órdenes con variables** en la paleta: nmap (servicios y todos los puertos), escucha con nc, servidor HTTP, cabeceras y ping. Usan `$IP`, `$LHOST` y `$PUERTO`, y se escriben en el panel sin pulsar Intro. El nombre muestra ya la IP a la que se aplican.
+- **Fijar `$IP` y `$LHOST`** desde la paleta con la selección o el portapapeles; solo se aceptan valores sin espacios ni símbolos de shell.
+- **Configuración:** `[vars]` y `[[snippets]]` (nombre y texto) para tus propios fragmentos.
+
 ## v0.25 — 2026-12-04
 
 **Afecta a macOS**

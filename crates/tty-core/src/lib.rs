@@ -14,6 +14,7 @@ pub mod restore;
 pub mod search;
 pub mod selection;
 pub mod session;
+pub mod snippets;
 pub mod transform;
 pub mod signals;
 pub mod usage;

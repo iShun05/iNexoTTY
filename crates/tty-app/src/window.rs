@@ -192,6 +192,8 @@ impl Default for Motion {
 }
 
 pub struct App {
+    /// Variables de los fragmentos fijadas desde la paleta; mandan sobre la configuración.
+    lab_vars: std::collections::BTreeMap<String, String>,
     /// Lo que se teclea va a todos los paneles visibles de la pestaña.
     broadcast: bool,
     /// Carpetas de los paneles cerrados, la última al final, para reabrirlos.
@@ -376,6 +378,7 @@ impl App {
             dossiers_at: None,
             closed: Vec::new(),
             broadcast: false,
+            lab_vars: std::collections::BTreeMap::new(),
             _requests: None,
             #[cfg(target_os = "macos")]
             hotkey: Default::default(),
@@ -1677,6 +1680,58 @@ impl App {
         }
     }
 
+    /// Variables vigentes: por defecto, después la configuración y lo fijado en la paleta.
+    fn vars(&self) -> std::collections::BTreeMap<String, String> {
+        let mut vars = tty_core::snippets::defaults();
+        vars.extend(self.config.vars.clone());
+        vars.extend(self.lab_vars.clone());
+        vars
+    }
+
+    fn snippets(&self) -> Vec<(String, String)> {
+        tty_core::snippets::BUILTIN
+            .iter()
+            .map(|&(n, t)| (n.to_owned(), t.to_owned()))
+            .chain(self.config.snippets.iter().map(|s| (s.name.clone(), s.text.clone())))
+            .collect()
+    }
+
+    /// Nombres con las variables ya sustituidas, para ver a qué se aplican.
+    fn snippet_names(&self) -> Vec<String> {
+        let vars = self.vars();
+        self.snippets().iter().map(|(name, _)| tty_core::snippets::expand(name, &vars).0).collect()
+    }
+
+    /// Escribe el fragmento en el panel sin Intro, para que se revise antes de ejecutarlo.
+    fn write_snippet(&mut self, index: usize) {
+        let Some((_, text)) = self.snippets().into_iter().nth(index) else { return };
+        let (text, missing) = tty_core::snippets::expand(&text, &self.vars());
+        if !missing.is_empty() {
+            self.notify(format!("Falta fijar: ${} (paleta o [vars] en la configuración)", missing.join(", $")));
+            return;
+        }
+        let Some(modes) = self.focused_pane().map(|p| p.status.modes) else { return };
+        // Una sola línea: nunca se envía un salto que la ejecute.
+        let line: String = text.chars().filter(|c| *c != '\n' && *c != '\r').collect();
+        self.send(encode_paste(&line, modes));
+    }
+
+    /// Fija una variable con la selección o el portapapeles.
+    fn set_lab_var(&mut self, name: &str) {
+        let selected = self.focused_pane().and_then(|p| Some(p.selector.selection?.text(&p.frame)));
+        let value = selected
+            .filter(|s| !s.trim().is_empty())
+            .or_else(|| arboard::Clipboard::new().and_then(|mut c| c.get_text()).ok())
+            .map(|s| s.trim().to_owned())
+            .unwrap_or_default();
+        if !tty_core::snippets::valid_value(&value) {
+            self.notify(format!("Selecciona o copia un valor válido para ${name} (sin espacios ni símbolos de shell)"));
+            return;
+        }
+        self.notify(format!("${name} = {value}"));
+        self.lab_vars.insert(name.to_owned(), value);
+    }
+
     fn copy_last_output(&mut self) {
         let Some(output) = self.focused_pane().and_then(|p| p.session.last_output()) else {
             self.notify("No hay salida que copiar (hace falta la integración de la shell)");
@@ -1969,6 +2024,9 @@ impl App {
             }
             Action::Record => self.toggle_recording(),
             Action::CopyLastOutput => self.copy_last_output(),
+            Action::SetTarget => self.set_lab_var("IP"),
+            Action::SetLhost => self.set_lab_var("LHOST"),
+            Action::Snippet(index) => self.write_snippet(index),
             Action::ToBase64 | Action::FromBase64 | Action::ToUrl | Action::FromUrl | Action::ToHex | Action::FromHex | Action::Sha256 => {
                 self.transform(action);
             }
@@ -2233,7 +2291,7 @@ impl App {
             && keys::character(&event.key_without_modifiers()).is_some_and(|c| c.eq_ignore_ascii_case(&'p'))
         {
             self.usage = None;
-            self.palette = if self.palette.is_some() { None } else { Some(Palette::default()) };
+            self.palette = if self.palette.is_some() { None } else { Some(Palette { snippets: self.snippet_names(), ..Palette::default() }) };
             self.side_searching = false;
             self.motion.palette = Tween::still(0.0);
             let duration = self.duration(PALETTE_TIME);
@@ -2771,7 +2829,7 @@ impl App {
             .filter(|t| !t.is_empty())
             .unwrap_or_else(|| "iNexoTTY".into());
         let matches = self.palette.as_ref().map(|p| p.matches()).unwrap_or_default();
-        let items: Vec<(&str, &str)> = matches.iter().map(|m| (m.1, m.2)).collect();
+        let items: Vec<(&str, &str)> = matches.iter().map(|m| (m.1.as_str(), m.2)).collect();
         let menu_items = self.menu.map(|(id, _)| self.menu_items(id)).unwrap_or_default();
         let menu_rows: Vec<MenuRow<'_>> = menu_items
             .iter()

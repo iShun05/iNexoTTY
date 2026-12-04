@@ -20,6 +20,7 @@
 - Si una orden tarda 10 s o más y no la estás mirando, su panel avisa al terminar (con la integración de zsh).
 - En la paleta: mostrar en Finder o copiar la carpeta del panel; codificar y decodificar Base64, URL y hexadecimal, y calcular SHA-256 de la selección (o del portapapeles).
 - Pide confirmación antes de cerrar si hay un programa en marcha.
+- **Fragmentos** en la paleta (escribe «fragmento»): nmap, escucha con nc, servidor HTTP, cabeceras y ping, con `$IP`, `$LHOST` y `$PUERTO` (4444 por defecto). Se escriben sin pulsar Intro. Fija `$IP` o `$LHOST` seleccionando el valor y usando «Fijar la IP…», o en `[vars]`; añade los tuyos con `[[snippets]]` en la configuración.
 - ⌘ + clic sobre una IP (con puerto o máscara), un hash, un CVE o una MAC la copia al portapapeles.
 - ⌘ + clic abre direcciones `http`, `https` y `mailto` y carpetas; los archivos se muestran en el Finder (nunca se ejecutan).
 - Arrastra archivos a un panel para escribir su ruta ya escapada.
