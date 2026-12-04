@@ -8,6 +8,9 @@
 - **Escribir en todos los paneles a la vez** (⇧⌘I y paleta): lo que tecleas o pegas llega a todos los paneles visibles de la pestaña, con un aviso permanente mientras está activo. Útil en laboratorios con varias máquinas.
 - **Grabar un panel** (⇧⌘R y paleta) en un archivo de texto de Descargas, sin colores ni códigos de control, con título, carpeta y hora. Sirve para apuntes y evidencias de prácticas.
 
+**Cambiado**
+- **Barra lateral más despejada al abrir:** el medidor de tokens, el consumo global y los filtros solo aparecen cuando hay algún agente abierto; el buscador, con más de cinco sesiones; los dossiers de iRelevo en pausa ya no se listan; y los botones ⋯, ⧉ y × de cada sesión salen al pasar el puntero.
+
 ## v0.23 — 2026-12-04
 
 **Afecta a macOS**

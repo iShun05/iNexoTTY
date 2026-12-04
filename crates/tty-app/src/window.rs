@@ -1287,12 +1287,28 @@ impl App {
         if self.models_available && !installed.contains(&Agent::Ollama) {
             installed.push(Agent::Ollama);
         }
-        let mut rows = agents::sidebar_rows(&entries, self.filter, &self.side_query, &installed, &self.dossiers);
-        rows.insert(2, SideRow::Control(SideAction::GlobalUsage, "Consumo global".into()));
-        rows.insert(2, SideRow::Meter(self.meter_row()));
+        // Al abrir se ve poco: lo de agentes aparece cuando hay alguno, los dossiers en
+        // pausa no se listan y los botones de cada sesión salen al pasar el puntero.
+        let with_agents = entries.iter().any(|e| e.agent.is_some());
+        let dossiers: Vec<_> = self.dossiers.iter().filter(|d| d.status != "Pausado").cloned().collect();
+        let mut rows = agents::sidebar_rows(&entries, self.filter, &self.side_query, &installed, &dossiers);
+        if with_agents {
+            rows.insert(2, SideRow::Control(SideAction::GlobalUsage, "Consumo global".into()));
+            rows.insert(2, SideRow::Meter(self.meter_row()));
+        } else if self.filter == agents::Filter::All {
+            rows.retain(|row| !matches!(row, SideRow::Filters(_)));
+        }
+        let searching = self.side_searching || !self.side_query.is_empty() || entries.len() > 5;
+        if !searching {
+            rows.retain(|row| !matches!(row, SideRow::Search));
+        }
+        let hovered = match self.hover {
+            Some(Hit::Session(id) | Hit::Control(SideAction::SessionMenu(id) | SideAction::ExtractContext(id) | SideAction::CloseSession(id))) => Some(id),
+            _ => None,
+        };
         let mut rows: Vec<_> = rows.into_iter().flat_map(|row| {
             let extra = match &row {
-                SideRow::Session(entry) => vec![
+                SideRow::Session(entry) if hovered == Some(entry.pane) => vec![
                     SideRow::Control(SideAction::SessionMenu(entry.pane), "⋯".into()),
                     SideRow::Control(SideAction::ExtractContext(entry.pane), "⧉".into()),
                     SideRow::Control(SideAction::CloseSession(entry.pane), "×".into()),
