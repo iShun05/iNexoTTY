@@ -4,6 +4,7 @@
 
 **Añadido**
 - **Ir a la sesión que te necesita** (⇧⌘A y paleta): salta primero a las que pidieron atención y después a los agentes quietos, la que más lleva esperando primero.
+- **Cuánto contexto queda:** el resumen de cada respuesta del chat local indica el porcentaje ocupado y avisa a partir del 85 %.
 
 ## v0.21 — 2026-12-04
 

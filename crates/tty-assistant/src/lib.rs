@@ -157,6 +157,16 @@ const DENIED: &str = "El usuario no ha autorizado esta acción";
 /// instrucciones y los esquemas de las herramientas ya ocupan unos 2500 tokens.
 const CONTEXT_TOKENS: u64 = 8_192;
 
+/// Porcentaje ocupado; cerca del límite avisa de que se olvidarán los primeros mensajes.
+fn context_note(used: u64, max: u64) -> String {
+    if max == 0 {
+        return String::new();
+    }
+    let percent = (used.saturating_mul(100) / max).min(100);
+    let warning = if percent >= 85 { " (casi lleno: se olvidará el principio)" } else { "" };
+    format!(" · contexto {percent} %{warning}")
+}
+
 /// Contexto a pedir según la respuesta de `/api/show`, sin pasar del máximo del modelo.
 fn context_window(info: &Value) -> u64 {
     let model_info = &info["model_info"];
@@ -173,6 +183,8 @@ pub struct Chat {
     pub usage: TokenUsage,
     settings: Settings,
     servers: Option<mcp::Servers>,
+    /// Contexto ocupado y disponible tras la última respuesta.
+    context: Option<(u64, u64)>,
 }
 
 /// Aviso de que no hay servidores MCP configurados; al arrancar el chat se calla.
@@ -220,7 +232,12 @@ impl Chat {
             messages: Vec::new(),
             usage: TokenUsage::default(),
             servers: None,
+            context: None,
         }
+    }
+    /// Aviso de cuánto contexto ocupa la conversación; vacío si aún no se sabe.
+    pub fn context_note(&self) -> String {
+        self.context.map_or_else(String::new, |(used, max)| context_note(used, max))
     }
     pub fn settings(&self) -> &Settings {
         &self.settings
@@ -363,6 +380,10 @@ impl Chat {
                 .as_array()
                 .cloned()
                 .unwrap_or_default();
+            // `prompt_eval_count` incluye lo que ya estaba en caché: es la conversación entera.
+            self.context = response["prompt_eval_count"]
+                .as_u64()
+                .map(|prompt| (prompt + response["eval_count"].as_u64().unwrap_or(0), num_ctx));
             steps(Step::Replied { tools: calls.len() });
             let answer = message["content"].as_str().unwrap_or("").to_owned();
             messages.push(message);
@@ -1444,8 +1465,9 @@ pub fn run_interactive(model: Option<&str>, counter_path: &Path) -> Result<(), S
                     0 => String::new(),
                     bytes => format!(" · RAM {}", view::size(bytes)),
                 };
+                let context = chat.context_note();
                 println!(
-                    "\n  {DIM}↳ {} · {input_tokens} entrada · {output_tokens} salida{speed}{memory}{tools}{RESET}\n",
+                    "\n  {DIM}↳ {} · {input_tokens} entrada · {output_tokens} salida{speed}{memory}{tools}{context}{RESET}\n",
                     view::seconds(started.elapsed())
                 );
             }
@@ -1477,6 +1499,13 @@ mod tests {
         assert!(calls > 0, "el modelo no propuso ninguna herramienta");
         assert!(unload.is_ok(), "{unload:?}");
         assert!(chat.usage.generated > 0);
+    }
+    #[test]
+    fn avisa_cuando_el_contexto_casi_se_llena() {
+        assert_eq!(context_note(2_048, 8_192), " · contexto 25 %");
+        assert!(context_note(7_200, 8_192).contains("casi lleno"));
+        assert_eq!(context_note(9_000, 8_192), " · contexto 100 % (casi lleno: se olvidará el principio)");
+        assert_eq!(context_note(1, 0), "");
     }
     #[test]
     fn el_contexto_pedido_no_pasa_del_maximo_del_modelo() {
