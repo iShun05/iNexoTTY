@@ -9,6 +9,7 @@
 **Corregido**
 - **Una página web podía llenar todo el contexto** del modelo local, que olvidaba las instrucciones y la pregunta: llegaba el HTML crudo, hasta 32.000 caracteres. Ahora llega solo el texto, recortado según el contexto.
 - **Una página movida llegaba vacía** al modelo; ahora se le dice adónde redirige para que la pida.
+- **Algunas webs públicas se rechazaban** como si fueran locales (todo `192.0.x.x`, por ejemplo `iana.org`).
 
 ## v0.21 — 2026-12-04
 

@@ -737,7 +737,8 @@ fn public_ip(ip: IpAddr) -> bool {
                 && o[0] != 0
                 && o[0] < 224
                 && !(o[0] == 100 && (64..=127).contains(&o[1]))
-                && !(o[0] == 192 && o[1] == 0)
+                // Reservadas y de documentación; el resto de 192.0.x.x es público.
+                && !matches!(o, [192, 0, 0 | 2, _] | [198, 51, 100, _] | [203, 0, 113, _])
                 && !(o[0] == 198 && (o[1] == 18 || o[1] == 19))
         }
         // Se evita resolver direcciones locales o mapeadas mediante IPv6.
@@ -1543,6 +1544,16 @@ mod tests {
         assert!(calls > 0, "el modelo no propuso ninguna herramienta");
         assert!(unload.is_ok(), "{unload:?}");
         assert!(chat.usage.generated > 0);
+    }
+    #[test]
+    fn solo_se_vetan_las_direcciones_reservadas() {
+        let public = |ip: &str| public_ip(ip.parse().unwrap());
+        for ip in ["192.0.43.8", "192.0.66.2", "104.18.24.232"] {
+            assert!(public(ip), "{ip}");
+        }
+        for ip in ["127.0.0.1", "10.0.0.1", "192.168.1.1", "169.254.1.1", "100.64.0.1", "192.0.0.8", "192.0.2.1", "198.51.100.7", "203.0.113.9", "198.18.0.1", "224.0.0.1", "0.0.0.0", "::1"] {
+            assert!(!public(ip), "{ip}");
+        }
     }
     #[test]
     fn una_redireccion_se_cuenta_en_vez_de_devolver_vacio() {
