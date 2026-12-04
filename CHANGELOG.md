@@ -1,6 +1,6 @@
 # Historial de iNexoTTY
 
-## v0.26 — sin publicar
+## v0.26 — 2026-12-04
 
 **Afecta a macOS**
 
@@ -9,6 +9,12 @@
 - **Fijar `$IP` y `$LHOST`** desde la paleta con la selección o el portapapeles; solo se aceptan valores sin espacios ni símbolos de shell.
 - **Configuración:** `[vars]` y `[[snippets]]` (nombre y texto) para tus propios fragmentos.
 - **La barra muestra el objetivo** (`IP` y `LHOST`) cuando lo has fijado.
+
+**Rendimiento**
+- Sin cambios: arranque 163 ms y volcado de 200 MB a 339 MB/s, medidos con el equipo muy cargado (carga 12).
+
+**Archivos y pruebas**
+- `crates/tty-core/src/{snippets,palette}.rs`, `crates/tty-config/src/lib.rs`, `crates/tty-app/src/window.rs`. Pruebas y clippy sin fallos. Sin probar a mano en la ventana.
 
 ## v0.25 — 2026-12-04
 
