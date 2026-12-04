@@ -1,6 +1,6 @@
 # Historial de iNexoTTY
 
-## v0.24 — sin publicar
+## v0.24 — 2026-12-04
 
 **Afecta a macOS**
 
@@ -10,6 +10,12 @@
 
 **Cambiado**
 - **Barra lateral más despejada al abrir:** el medidor de tokens, el consumo global y los filtros solo aparecen cuando hay algún agente abierto; el buscador, con más de cinco sesiones; los dossiers de iRelevo en pausa ya no se listan; y los botones ⋯, ⧉ y × de cada sesión salen al pasar el puntero.
+
+**Límites conocidos**
+- La difusión y la grabación tienen pruebas con un PTY real; la barra nueva no se ha revisado a mano en la ventana.
+
+**Archivos y pruebas**
+- `crates/tty-core/src/{record,session,palette}.rs`, `crates/tty-app/src/window.rs`, `specs/008-nivel-pro/plan.md`. Pruebas y clippy sin fallos.
 
 ## v0.23 — 2026-12-04
 
