@@ -1,5 +1,19 @@
 # Historial de iNexoTTY
 
+## v0.30 — 2026-12-06
+
+**Afecta a macOS**
+
+**Cambiado**
+- **Los enlaces web preguntan antes de abrirse:** un clic normal sobre un enlace `http`, `https` o `mailto` muestra «¿Abrir … en el navegador?»; Intro o un segundo clic en el enlace lo abren y Esc (o cualquier otra tecla) cancela. ⌘ + clic sigue abriéndolo directamente. Seleccionar texto arrastrando no pregunta.
+- **Botón del micrófono más visible:** 44 pt y aro fino que lo separa del fondo.
+
+**Corregido**
+- **«Los últimos vídeos de un canal» sin títulos:** `read_web` lee ahora el feed público de un canal de YouTube (`youtube.com/@canal`) y devuelve los 15 últimos vídeos con título, fecha y enlace. Antes solo se obtenía el enlace del canal.
+
+**Archivos y pruebas**
+- `crates/tty-app/src/window.rs`, `crates/tty-render/src/voice.rs`, `crates/tty-assistant/src/lib.rs`. Pruebas y clippy sin fallos; prueba nueva del feed y prueba real contra un canal de YouTube. La pregunta del enlace no se ha probado a mano en la ventana.
+
 ## v0.29 — 2026-12-06
 
 **Afecta a macOS**

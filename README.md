@@ -3,7 +3,7 @@
 <p align="center">Terminal nativa, rápida y modular, escrita en Rust, con libghostty-vt y dibujo por GPU.</p>
 <p align="center">[iNexo](https://github.com/iShun05/Nexo) · **iNexoTTY** · [iRelevo](https://github.com/iShun05/iRelevo)</p>
 <p align="center"><img src="docs/captura.png" width="900" alt="iNexoTTY con datos de ejemplo"></p>
-**Versión actual:** v0.29 · **Plataforma publicada:** macOS 13 o posterior, Apple Silicon (probada en macOS 27.2.1). Linux y Windows llegan en la fase 2.
+**Versión actual:** v0.30 · **Plataforma publicada:** macOS 13 o posterior, Apple Silicon (probada en macOS 27.2.1). Linux y Windows llegan en la fase 2.
 
 ## Descargar e instalar
 1. Descarga [iNexoTTY.zip](https://github.com/iShun05/iNexoTTY/releases/latest/download/iNexoTTY.zip).
@@ -100,7 +100,8 @@ La búsqueda reconoce frases partidas por el ancho del panel. Si hay un programa
 | ⇧⌘O | copiar la salida de la última orden |
 | ⇧⌘E | enviar la selección o la última salida a un agente |
 | ⇧⌘M | dictar con el micrófono a la IA del panel (o el botón del micrófono de la esquina) |
-| ⌘ + clic | abrir enlace o mostrar archivo |
+| clic en un enlace web | pregunta si abrirlo en el navegador (Intro o segundo clic confirma) |
+| ⌘ + clic | abrir enlace o mostrar archivo directamente |
 | ⌘B | barra de sesiones |
 | ⌘F | buscar (⏎ anterior, ⇧⏎ siguiente, Esc salir) |
 | ⌘↑ / ⌘↓ | orden anterior / siguiente |
@@ -185,7 +186,8 @@ Con `INEXOTTY_SIGN_IDENTITY` se firma con tu certificado; sin ella, de forma loc
 ## Versiones y código fuente
 | Versión | Fecha | Cambios | Código |
 |---|---|---|---|
-| [`v0.29`](https://github.com/iShun05/iNexoTTY/releases/tag/v0.29) **(actual)** | 2026-12-06 | Botón de micrófono para dictar a la IA | [Ver código](https://github.com/iShun05/iNexoTTY/tree/v0.29) · [ZIP](https://github.com/iShun05/iNexoTTY/archive/refs/tags/v0.29.zip) |
+| [`v0.30`](https://github.com/iShun05/iNexoTTY/releases/tag/v0.30) **(actual)** | 2026-12-06 | Enlaces que preguntan, vídeos de canales de YouTube | [Ver código](https://github.com/iShun05/iNexoTTY/tree/v0.30) · [ZIP](https://github.com/iShun05/iNexoTTY/archive/refs/tags/v0.30.zip) |
+| [`v0.29`](https://github.com/iShun05/iNexoTTY/releases/tag/v0.29) | 2026-12-06 | Botón de micrófono para dictar a la IA | [Ver código](https://github.com/iShun05/iNexoTTY/tree/v0.29) · [ZIP](https://github.com/iShun05/iNexoTTY/archive/refs/tags/v0.29.zip) |
 | [`v0.28`](https://github.com/iShun05/iNexoTTY/releases/tag/v0.28) | 2026-12-06 | Búsqueda web con SearXNG propio y avisos claros | [Ver código](https://github.com/iShun05/iNexoTTY/tree/v0.28) · [ZIP](https://github.com/iShun05/iNexoTTY/archive/refs/tags/v0.28.zip) |
 | [`v0.27`](https://github.com/iShun05/iNexoTTY/releases/tag/v0.27) | 2026-12-04 | Enviar a un agente e hipervínculos OSC 8 | [Ver código](https://github.com/iShun05/iNexoTTY/tree/v0.27) · [ZIP](https://github.com/iShun05/iNexoTTY/archive/refs/tags/v0.27.zip) |
 | [`v0.26`](https://github.com/iShun05/iNexoTTY/releases/tag/v0.26) | 2026-12-04 | Fragmentos con $IP, $LHOST y $PUERTO | [Ver código](https://github.com/iShun05/iNexoTTY/tree/v0.26) · [ZIP](https://github.com/iShun05/iNexoTTY/archive/refs/tags/v0.26.zip) |

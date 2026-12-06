@@ -232,6 +232,8 @@ impl Default for Motion {
 
 pub struct App {
     dictate: Dictate,
+    /// Enlace web pulsado sin ⌘: espera confirmación para abrirse en el navegador.
+    pending_link: Option<(Instant, PaneId, String)>,
     /// Variables de los fragmentos fijadas desde la paleta; mandan sobre la configuración.
     lab_vars: std::collections::BTreeMap<String, String>,
     /// Lo que se teclea va a todos los paneles visibles de la pestaña.
@@ -358,6 +360,7 @@ impl App {
             panes: HashMap::new(),
             palette: None,
             dictate: Dictate::default(),
+            pending_link: None,
             search: None,
             theme_choice: None,
             sidebar: false,
@@ -677,20 +680,39 @@ impl App {
         Some((above / total, rows / total))
     }
 
+    /// Enlace bajo el puntero, con o sin ⌘.
+    fn link_at_mouse(&self) -> Option<(PaneId, Link)> {
+        let id = self.pane_at(self.mouse)?;
+        let (col, row) = self.cell_in(id, self.mouse)?;
+        let pane = self.panes.get(&id)?;
+        let cwd = pane.status.cwd.as_deref().or(pane.start_dir.as_deref());
+        // Primero el enlace que marca el propio programa (OSC 8), luego lo que se reconoce en el texto.
+        let osc8 = pane.frame.rows.get(usize::from(row)).and_then(|r| r.cells.get(usize::from(col))).is_some_and(|c| c.link);
+        let marked = osc8.then(|| pane.session.hyperlink(col, row)).flatten().and_then(|uri| links::hyperlink_at(&pane.frame, row, col, &uri));
+        Some((id, marked.or_else(|| links::link_at(&pane.frame, row, col, cwd, &self.home))?))
+    }
+
+    /// Un clic sin ⌘ sobre un enlace web no lo abre: pregunta antes.
+    fn ask_link(&mut self, id: PaneId) {
+        let Some((lid, link)) = self.link_at_mouse() else { return };
+        let Target::Web(url) = link.target else { return };
+        if lid != id {
+            return;
+        }
+        if self.pending_link.as_ref().is_some_and(|(at, pane, pending)| at.elapsed() < CONFIRM && *pane == id && *pending == url) {
+            self.pending_link = None;
+            self.open_target(&Target::Web(url));
+        } else {
+            self.pending_link = Some((Instant::now(), id, url));
+        }
+        self.redraw();
+    }
+
     /// Recalcula el enlace bajo el puntero: solo existe con ⌘ pulsada.
     fn update_link(&mut self) {
         let command = if cfg!(target_os = "macos") { self.modifiers.super_key() } else { self.modifiers.control_key() };
         let found = (command && self.palette.is_none() && self.drag.is_none() && self.hover.is_none())
-            .then(|| {
-                let id = self.pane_at(self.mouse)?;
-                let (col, row) = self.cell_in(id, self.mouse)?;
-                let pane = self.panes.get(&id)?;
-                let cwd = pane.status.cwd.as_deref().or(pane.start_dir.as_deref());
-                // Primero el enlace que marca el propio programa (OSC 8), luego lo que se reconoce en el texto.
-                let osc8 = pane.frame.rows.get(usize::from(row)).and_then(|r| r.cells.get(usize::from(col))).is_some_and(|c| c.link);
-                let marked = osc8.then(|| pane.session.hyperlink(col, row)).flatten().and_then(|uri| links::hyperlink_at(&pane.frame, row, col, &uri));
-                Some((id, marked.or_else(|| links::link_at(&pane.frame, row, col, cwd, &self.home))?))
-            })
+            .then(|| self.link_at_mouse())
             .flatten();
         if found != self.link {
             self.link = found;
@@ -2535,6 +2557,21 @@ impl App {
         if event.state != ElementState::Pressed {
             return;
         }
+        // Confirmación para abrir un enlace en el navegador.
+        if let Some((at, _, url)) = self.pending_link.clone() {
+            self.pending_link = None;
+            self.redraw();
+            if at.elapsed() < CONFIRM {
+                match &event.logical_key {
+                    WKey::Named(NamedKey::Enter) => {
+                        self.open_target(&Target::Web(url));
+                        return;
+                    }
+                    WKey::Named(NamedKey::Escape) => return,
+                    _ => {}
+                }
+            }
+        }
         // Esc cancela el dictado sin escribir nada.
         if self.dictate.phase != Phase::Idle && event.logical_key == WKey::Named(NamedKey::Escape) {
             self.voice_reset();
@@ -2894,6 +2931,10 @@ impl App {
             pane.selector.press(&pane.frame, point, Instant::now());
         } else {
             pane.selector.release(&pane.frame);
+            let clicked = pane.selector.selection.is_none();
+            if clicked && button == Button::Left {
+                self.ask_link(id);
+            }
         }
         self.redraw();
     }
@@ -3046,6 +3087,11 @@ impl App {
         let close_key = if cfg!(target_os = "macos") { "⌘W" } else { "Ctrl+Mayús+W" };
         if let Some(code) = self.panes.get(&id).and_then(|p| p.status.exited) {
             return Some(format!("El programa terminó con el código {code}. {close_key} cierra el panel."));
+        }
+        if let Some((_, pane, url)) = self.pending_link.as_ref().filter(|(at, pane, _)| at.elapsed() < CONFIRM && *pane == id) {
+            let _ = pane;
+            let short: String = if url.chars().count() > 56 { url.chars().take(55).chain(['…']).collect() } else { url.clone() };
+            return Some(format!("¿Abrir {short} en el navegador? Intro o otro clic en el enlace · Esc cancela"));
         }
         if let Some((_, what)) = self.pending_close.filter(|(at, _)| at.elapsed() < CONFIRM) {
             let here = match what {
@@ -3434,6 +3480,10 @@ impl ApplicationHandler<Event> for App {
             self.pending_paste = None;
             changed = true;
         }
+        if self.pending_link.as_ref().is_some_and(|p| expired(p.0)) {
+            self.pending_link = None;
+            changed = true;
+        }
         if self.pending_close.is_some_and(|p| expired(p.0)) {
             self.pending_close = None;
             changed = true;
@@ -3446,7 +3496,7 @@ impl ApplicationHandler<Event> for App {
             let text = std::mem::take(&mut self.dictate.caption);
             self.voice_finish(text);
         }
-        let next = [self.pending_paste.as_ref().map(|p| p.0), self.pending_close.map(|p| p.0)]
+        let next = [self.pending_paste.as_ref().map(|p| p.0), self.pending_close.map(|p| p.0), self.pending_link.as_ref().map(|p| p.0)]
             .into_iter()
             .flatten()
             .min();

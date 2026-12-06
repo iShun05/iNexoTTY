@@ -30,7 +30,7 @@ pub struct VoiceView<'a> {
     pub caption: &'a str,
 }
 
-const BUTTON: f32 = 40.0;
+const BUTTON: f32 = 44.0;
 const MARGIN: f32 = 14.0;
 const PILL: f32 = 320.0;
 /// Cuánto sube el botón al asomarse.
@@ -114,6 +114,10 @@ impl GridRenderer {
         let r = Rect { y: slot.y + (1.0 - peek) * self.pt(LIFT), ..slot };
         let radius = r.h / 2.0;
         self.floating(r, radius, peek, layer);
+        // Aro fino para que el botón se distinga del fondo oscuro.
+        let mut edge = self.ring(r, mix(t.chrome, t.ink, 0.28), (1.0 * self.scale).round().max(1.0), radius);
+        edge.border[3] *= peek;
+        layer.shapes.push(edge);
         let panel = mix(t.chrome, t.ink, 0.035);
         if view.hover && !view.busy {
             layer.shapes.push(self.tint(r, t.ink, 0.07 * peek, radius));
@@ -176,12 +180,12 @@ mod tests {
     #[test]
     fn el_boton_queda_en_la_esquina_inferior_derecha() {
         let r = voice_geometry(CONTENT, 1.0, 0.0);
-        assert_eq!((r.w, r.h), (40.0, 40.0));
+        assert_eq!((r.w, r.h), (44.0, 44.0));
         assert_eq!(r.x + r.w, CONTENT.x + CONTENT.w - 14.0);
         assert_eq!(r.y + r.h, CONTENT.y + CONTENT.h - 14.0);
         // A doble resolución todo se duplica.
         let retina = voice_geometry(Rect { x: 480.0, y: 80.0, w: 1800.0, h: 1200.0 }, 2.0, 0.0);
-        assert_eq!((retina.w, retina.h), (80.0, 80.0));
+        assert_eq!((retina.w, retina.h), (88.0, 88.0));
     }
 
     #[test]

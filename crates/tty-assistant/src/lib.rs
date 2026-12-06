@@ -218,7 +218,7 @@ const EQUIPMENT_TOOLS: [&str; 4] = ["create_file", "trash_file", "reveal_workspa
 fn builtin_tools() -> Vec<Value> {
     vec![
         json!({"type":"function", "function":{"name":"search_web", "description":"Busca en internet (SearXNG local si está configurado; si no, Wikipedia y DuckDuckGo) con permiso del usuario. Devuelve títulos, resúmenes y enlaces. Para datos del momento (tiempo, precios, último vídeo) lee con read_web el enlace más adecuado en vez de responder que no hay datos", "parameters":{"type":"object", "required":["query"], "properties":{"query":{"type":"string"}}}}}),
-        json!({"type":"function", "function":{"name":"read_web", "description":"Lee una página HTTPS pública con permiso del usuario", "parameters":{"type":"object", "required":["url"], "properties":{"url":{"type":"string"}}}}}),
+        json!({"type":"function", "function":{"name":"read_web", "description":"Lee una página HTTPS pública con permiso del usuario. Si la URL es un canal de YouTube (youtube.com/@canal o youtube.com/@canal/videos) devuelve sus últimos vídeos con título, fecha y enlace: úsala para pedidos como «los últimos vídeos de X»", "parameters":{"type":"object", "required":["url"], "properties":{"url":{"type":"string"}}}}}),
         json!({"type":"function", "function":{"name":"create_file", "description":"Crea un archivo nuevo, sin sobrescribir. Sin ruta absoluta se guarda en la carpeta de Descargas del usuario; para otra ubicación indica una ruta absoluta dentro de su carpeta personal. Se crean las carpetas que falten", "parameters":{"type":"object", "required":["path", "content"], "properties":{"path":{"type":"string"}, "content":{"type":"string"}}}}}),
         json!({"type":"function", "function":{"name":"trash_file", "description":"Mueve un archivo a la Papelera, de donde se puede recuperar. Sin ruta absoluta se busca en la carpeta de Descargas del usuario. No mueve carpetas. Es la única forma de borrar", "parameters":{"type":"object", "required":["path"], "properties":{"path":{"type":"string"}}}}}),
         json!({"type":"function", "function":{"name":"reveal_workspace_item", "description":"Muestra en Finder un archivo existente. Sin ruta absoluta se busca en la carpeta de Descargas del usuario", "parameters":{"type":"object", "required":["path"], "properties":{"path":{"type":"string"}}}}}),
@@ -835,7 +835,53 @@ fn public_ip(ip: IpAddr) -> bool {
 }
 
 /// Lee una página HTTPS pública sin redirecciones ni proxy, tras obtener consentimiento.
+/// Id de canal (`UC…`) dentro de la página de un canal de YouTube.
+fn youtube_channel_id(html: &str) -> Option<String> {
+    ["\"channelId\":\"", "\"externalId\":\"", "channel_id="].iter().find_map(|key| {
+        let rest = &html[html.find(key)? + key.len()..];
+        let id: String = rest.chars().take_while(|c| c.is_ascii_alphanumeric() || *c == '_' || *c == '-').collect();
+        (id.starts_with("UC") && id.len() == 24).then_some(id)
+    })
+}
+
+/// Títulos, fechas y enlaces de las últimas entradas de un feed Atom de YouTube.
+fn parse_youtube_feed(xml: &str, limit: usize) -> Vec<String> {
+    let tag = |chunk: &str, name: &str| -> Option<String> {
+        let start = chunk.find(&format!("<{name}>"))? + name.len() + 2;
+        let end = chunk[start..].find(&format!("</{name}>"))? + start;
+        Some(chunk[start..end].replace("&amp;", "&").replace("&quot;", "\"").replace("&#39;", "'").replace("&lt;", "<").replace("&gt;", ">"))
+    };
+    xml.split("<entry>").skip(1).take(limit).enumerate().filter_map(|(i, entry)| {
+        let title = tag(entry, "title")?;
+        let id = tag(entry, "yt:videoId")?;
+        let date = tag(entry, "published").map(|d| d.chars().take(10).collect::<String>()).unwrap_or_default();
+        Some(format!("{}. {title} ({date}) https://www.youtube.com/watch?v={id}", i + 1))
+    }).collect()
+}
+
+/// Lee una página HTTPS pública. Para un canal de YouTube devuelve sus últimos vídeos
+/// (título, fecha y enlace) leyendo su feed público, porque la página no los trae en el texto.
 pub fn read_web(url: &str) -> Result<String, String> {
+    if let Ok(parsed) = url::Url::parse(url)
+        && matches!(parsed.host_str(), Some("youtube.com" | "www.youtube.com" | "m.youtube.com"))
+        && (parsed.path().starts_with("/@") || parsed.path().starts_with("/channel/") || parsed.path().starts_with("/c/") || parsed.path().starts_with("/user/"))
+    {
+        let id = match parsed.path().strip_prefix("/channel/") {
+            Some(rest) => Some(rest.split('/').next().unwrap_or_default().to_owned()),
+            None => youtube_channel_id(&fetch_raw(url)?),
+        };
+        if let Some(id) = id.filter(|id| id.starts_with("UC")) {
+            let feed = fetch_raw(&format!("https://www.youtube.com/feeds/videos.xml?channel_id={id}"))?;
+            let videos = parse_youtube_feed(&feed, 15);
+            if !videos.is_empty() {
+                return Ok(format!("Últimos vídeos del canal, del más reciente al más antiguo:\n{}", videos.join("\n")));
+            }
+        }
+    }
+    readable_response(&fetch_raw(url)?)
+}
+
+fn fetch_raw(url: &str) -> Result<String, String> {
     let parsed = url::Url::parse(url).map_err(|e| e.to_string())?;
     if parsed.scheme() != "https" || !parsed.username().is_empty() || parsed.password().is_some() {
         return Err("Solo se admiten direcciones HTTPS sin credenciales".into());
@@ -879,7 +925,7 @@ pub fn read_web(url: &str) -> Result<String, String> {
         ],
         None,
     )?;
-    readable_response(&page)
+    Ok(page)
 }
 
 /// Crea un archivo nuevo bajo el directorio de trabajo, sin sobrescribir.
@@ -1620,6 +1666,26 @@ pub fn run_interactive(model: Option<&str>, counter_path: &Path) -> Result<(), S
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    #[ignore = "usa la red"]
+    fn lee_canal_de_youtube() {
+        let text = super::read_web("https://www.youtube.com/@rickyedit/videos").unwrap();
+        println!("{text}");
+        assert!(text.contains("youtube.com/watch?v="), "{text}");
+    }
+
+    #[test]
+    fn feed_de_youtube() {
+        let xml = "<feed><entry><id>x</id><yt:videoId>abc123</yt:videoId><title>Uno &amp; dos</title><published>2026-12-05T10:00:00+00:00</published></entry><entry><yt:videoId>def456</yt:videoId><title>Tres</title><published>2026-12-01T10:00:00+00:00</published></entry></feed>";
+        let v = super::parse_youtube_feed(xml, 5);
+        assert_eq!(v[0], "1. Uno & dos (2026-12-05) https://www.youtube.com/watch?v=abc123");
+        assert_eq!(v.len(), 2);
+        assert_eq!(super::parse_youtube_feed(xml, 1).len(), 1);
+        let html = "x \"channelId\":\"UCabcdefghijklmnopqrstuv\" y";
+        assert_eq!(super::youtube_channel_id(html).as_deref(), Some("UCabcdefghijklmnopqrstuv"));
+        assert_eq!(super::youtube_channel_id("sin canal"), None);
+    }
+
     use super::*;
     #[test]
     #[ignore = "requiere Ollama y un modelo local"]
