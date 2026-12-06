@@ -27,7 +27,8 @@ use tty_core::{
     usage,
 };
 use tty_pty::Command;
-use tty_render::{Dashboard, Fonts, GridRenderer, Hover, MenuRow, MenuView, Scene, SideView, TabLabel, UsageView, menu_geometry};
+use tty_render::{Dashboard, Fonts, GridRenderer, Hover, MenuRow, MenuView, Scene, SideView, TabLabel, UsageView, VoiceView, menu_geometry, voice_fits, voice_geometry};
+use crate::voice::{self, Access, Voice};
 use tty_vt::{Frame, MouseMode, Size};
 use tty_vt_ghostty::GhosttyEngine;
 use winit::{
@@ -57,6 +58,9 @@ const SIDEBAR_TIME: u64 = 220;
 const TAB_TIME: u64 = 180;
 const PALETTE_TIME: u64 = 160;
 const HOVER_TIME: u64 = 100;
+const VOICE_TIME: u64 = 200;
+/// Lo que se espera al texto final del reconocedor tras terminar de hablar.
+const VOICE_FINISH: Duration = Duration::from_secs(4);
 /// Margen a cada lado de un separador para poder agarrarlo, en puntos.
 const GRIP: f32 = 4.0;
 const DOUBLE_CLICK: Duration = Duration::from_millis(400);
@@ -84,6 +88,8 @@ pub enum Event {
     Live(usage::Live),
     /// Lista de modelos de Ollama y, si se pidió avisar, el resultado de la operación.
     Models(Result<(Vec<String>, Option<String>), String>, bool),
+    /// Algo del dictado: permiso, volumen, texto parcial o final.
+    Voice(Voice),
 }
 
 struct Gpu {
@@ -167,6 +173,34 @@ enum Closing {
     Window,
 }
 
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+enum Phase {
+    #[default]
+    Idle,
+    /// Esperando a que el usuario conceda un permiso.
+    Asking,
+    Listening,
+    /// Se dejó de hablar; falta el texto final.
+    Finishing,
+}
+
+/// Estado del dictado por voz.
+#[derive(Default)]
+struct Dictate {
+    session: Option<voice::Dictation>,
+    /// Panel donde se escribirá lo dictado, aunque el foco cambie.
+    pane: Option<PaneId>,
+    phase: Phase,
+    level: f32,
+    caption: String,
+    deadline: Option<Instant>,
+    /// El clic sobre el botón ya se atendió: se ignora al soltar.
+    swallow: bool,
+    hover: bool,
+    /// Ajustes que abrir con el siguiente clic tras un permiso denegado.
+    settings: Option<&'static str>,
+}
+
 /// Transiciones de la interfaz.
 struct Motion {
     sidebar: Tween,
@@ -176,6 +210,9 @@ struct Motion {
     /// Velo sobre el contenido al cambiar de pestaña.
     fade: Tween,
     leaving: Option<(Hit, Tween)>,
+    /// Botón del micrófono: asomado y ensanchado.
+    voice_peek: Tween,
+    voice_open: Tween,
 }
 
 impl Default for Motion {
@@ -187,11 +224,14 @@ impl Default for Motion {
             tab_w: Tween::still(0.0),
             fade: Tween::still(0.0),
             leaving: None,
+            voice_peek: Tween::still(0.0),
+            voice_open: Tween::still(0.0),
         }
     }
 }
 
 pub struct App {
+    dictate: Dictate,
     /// Variables de los fragmentos fijadas desde la paleta; mandan sobre la configuración.
     lab_vars: std::collections::BTreeMap<String, String>,
     /// Lo que se teclea va a todos los paneles visibles de la pestaña.
@@ -317,6 +357,7 @@ impl App {
             workspace: Workspace::default(),
             panes: HashMap::new(),
             palette: None,
+            dictate: Dictate::default(),
             search: None,
             theme_choice: None,
             sidebar: false,
@@ -597,6 +638,7 @@ impl App {
         state.window.set_cursor(match (self.hover, divider) {
             (_, Some(Axis::Columns)) => CursorIcon::ColResize,
             (_, Some(Axis::Rows)) => CursorIcon::RowResize,
+            _ if self.dictate.hover => CursorIcon::Pointer,
             _ if self.link.is_some() => CursorIcon::Pointer,
             (None, None) => CursorIcon::Text,
             (Some(Hit::Titlebar | Hit::Sidebar), _) => CursorIcon::Default,
@@ -1140,6 +1182,9 @@ impl App {
     }
 
     fn remove_pane(&mut self, event_loop: &ActiveEventLoop, id: PaneId) {
+        if self.dictate.pane == Some(id) {
+            self.voice_reset();
+        }
         if let Some(pane) = self.panes.get(&id).filter(|p| p.local_model.is_none())
             && let Some(dir) = pane.status.cwd.clone().or_else(|| pane.start_dir.clone())
         {
@@ -1410,6 +1455,166 @@ impl App {
             })();
             let _ = proxy.send_event(Event::Models(result, true));
         });
+    }
+
+    /// Panel con foco que habla con una IA.
+    fn voice_wanted(&self) -> bool {
+        self.config.voice && self.focused_pane().is_some_and(|p| p.status.exited.is_none() && (p.agent.is_some() || p.local_model.is_some()))
+    }
+
+    fn voice_shown(&self) -> bool {
+        self.voice_wanted() || self.dictate.phase != Phase::Idle
+    }
+
+    fn scale(&self) -> f32 {
+        self.state.as_ref().map_or(1.0, |s| s.window.scale_factor() as f32)
+    }
+
+    /// El puntero está sobre el botón del micrófono (solo si se ve).
+    fn voice_hit(&self, position: PhysicalPosition<f64>) -> bool {
+        if !self.voice_shown() || self.palette.is_some() || self.usage.is_some() || self.menu.is_some() {
+            return false;
+        }
+        let now = Instant::now();
+        if self.motion.voice_peek.value(now) < 0.5 {
+            return false;
+        }
+        let Some(content) = self.content_area() else { return false };
+        let scale = self.scale();
+        if !voice_fits(content, scale) {
+            return false;
+        }
+        let r = voice_geometry(content, scale, self.motion.voice_open.value(now));
+        let (x, y) = (position.x as f32, position.y as f32);
+        x >= r.x && x < r.x + r.w && y >= r.y && y < r.y + r.h
+    }
+
+    fn voice_notify(&self) -> voice::Notify {
+        let proxy = self.proxy.clone();
+        std::sync::Arc::new(move |event| {
+            let _ = proxy.send_event(Event::Voice(event));
+        })
+    }
+
+    /// Termina y descarta cualquier dictado en curso.
+    fn voice_reset(&mut self) {
+        self.dictate.session = None;
+        self.dictate.pane = None;
+        self.dictate.phase = Phase::Idle;
+        self.dictate.level = 0.0;
+        self.dictate.caption.clear();
+        self.dictate.deadline = None;
+        self.redraw();
+    }
+
+    fn voice_fail(&mut self, failure: voice::Failure) {
+        self.voice_reset();
+        self.dictate.settings = failure.settings;
+        let hint = if failure.settings.is_some() { " · Pulsa el micrófono para abrir Ajustes" } else { "" };
+        self.notify(format!("{}{hint}", failure.message));
+    }
+
+    /// Empieza o termina de escuchar (botón del micrófono y ⇧⌘M).
+    fn toggle_dictation(&mut self) {
+        match self.dictate.phase {
+            Phase::Asking | Phase::Finishing => {}
+            Phase::Listening => {
+                if let Some(session) = self.dictate.session.as_mut() {
+                    session.finish();
+                }
+                self.dictate.phase = Phase::Finishing;
+                self.dictate.deadline = Some(Instant::now() + VOICE_FINISH);
+                self.redraw();
+            }
+            Phase::Idle => {
+                if let Some(url) = self.dictate.settings.take() {
+                    voice::open_settings(url);
+                    return;
+                }
+                if !self.config.voice {
+                    self.notify("El dictado está desactivado: pon voice = true en la configuración");
+                    return;
+                }
+                if !self.voice_wanted() {
+                    self.notify("Dictar solo funciona en un panel que habla con una IA");
+                    return;
+                }
+                self.dictate.pane = self.workspace.focused();
+                self.dictate.caption.clear();
+                self.dictate.level = 0.0;
+                match voice::access(&self.voice_notify()) {
+                    Access::Granted => self.voice_begin(),
+                    Access::Asking => {
+                        self.dictate.phase = Phase::Asking;
+                        self.notify("Concede el permiso del micrófono y del reconocimiento de voz");
+                    }
+                    Access::Denied(failure) => self.voice_fail(failure),
+                }
+            }
+        }
+    }
+
+    fn voice_begin(&mut self) {
+        match voice::Dictation::start(&self.config.voice_language, &self.voice_notify()) {
+            Ok(session) => {
+                let local = session.local;
+                self.dictate.session = Some(session);
+                self.dictate.phase = Phase::Listening;
+                if !local {
+                    self.notify("Sin modelo local del idioma: el dictado usa los servidores de Apple");
+                }
+                self.redraw();
+            }
+            Err(failure) => self.voice_fail(failure),
+        }
+    }
+
+    fn voice_event(&mut self, event: Voice) {
+        if self.dictate.phase == Phase::Idle {
+            return;
+        }
+        match event {
+            Voice::Ready => {
+                if self.dictate.phase == Phase::Asking {
+                    self.voice_begin();
+                }
+            }
+            Voice::Level(level) => {
+                if self.dictate.phase == Phase::Listening {
+                    self.dictate.level = level.clamp(0.0, 1.0);
+                    self.redraw();
+                }
+            }
+            Voice::Partial(text) => {
+                self.dictate.caption = text;
+                self.redraw();
+            }
+            Voice::Done(text) => {
+                let text = if text.trim().is_empty() { std::mem::take(&mut self.dictate.caption) } else { text };
+                self.voice_finish(text);
+            }
+            Voice::Failed(failure) => self.voice_fail(failure),
+        }
+    }
+
+    /// Escribe lo dictado, como un pegado y sin Intro, en el panel donde se empezó.
+    fn voice_finish(&mut self, text: String) {
+        let id = self.dictate.pane;
+        self.voice_reset();
+        let text = text.trim();
+        if text.is_empty() {
+            self.notify("No se ha oído nada");
+            return;
+        }
+        let Some(pane) = id.and_then(|id| self.panes.get_mut(&id)) else { return };
+        let bytes = encode_paste(&format!("{text} "), pane.status.modes);
+        if pane.status.scroll_offset > 0 {
+            pane.session.scroll_to_bottom();
+        }
+        pane.session.input(bytes);
+        pane.last_input = Some(Instant::now());
+        pane.attention = false;
+        self.redraw();
     }
 
     fn notify(&mut self, text: impl Into<String>) {
@@ -2068,6 +2273,7 @@ impl App {
             Action::CopyLastOutput => self.copy_last_output(),
             Action::SetTarget => self.set_lab_var("IP"),
             Action::SendToAgent => self.send_to_agent(),
+            Action::Dictate => self.toggle_dictation(),
             Action::SetLhost => self.set_lab_var("LHOST"),
             Action::Snippet(index) => self.write_snippet(index),
             Action::ToBase64 | Action::FromBase64 | Action::ToUrl | Action::FromUrl | Action::ToHex | Action::FromHex | Action::Sha256 => {
@@ -2271,6 +2477,7 @@ impl App {
             Some('r') if shift => Some(Action::Record),
             Some('o') if shift => Some(Action::CopyLastOutput),
             Some('e') if shift => Some(Action::SendToAgent),
+            Some('m') if shift => Some(Action::Dictate),
             Some('t') => Some(Action::NewTab),
             Some('d') if shift => Some(Action::SplitDown),
             Some('d') => Some(Action::SplitRight),
@@ -2326,6 +2533,11 @@ impl App {
 
     fn key(&mut self, event_loop: &ActiveEventLoop, event: KeyEvent) {
         if event.state != ElementState::Pressed {
+            return;
+        }
+        // Esc cancela el dictado sin escribir nada.
+        if self.dictate.phase != Phase::Idle && event.logical_key == WKey::Named(NamedKey::Escape) {
+            self.voice_reset();
             return;
         }
         let command = if cfg!(target_os = "macos") { self.modifiers.super_key() } else { self.modifiers.control_key() };
@@ -2473,6 +2685,12 @@ impl App {
 
     fn mouse_moved(&mut self, position: PhysicalPosition<f64>) {
         self.mouse = position;
+        let over = self.voice_hit(position);
+        if over != self.dictate.hover {
+            self.dictate.hover = over;
+            self.update_cursor();
+            self.redraw();
+        }
         if let Some((id, cursor)) = self.menu {
             if let Some(row) = self.menu_row_at(position).filter(|row| *row != cursor) {
                 self.menu = Some((id, row));
@@ -2601,6 +2819,9 @@ impl App {
             self.redraw();
             return;
         }
+        if !pressed && button == Button::Left && std::mem::take(&mut self.dictate.swallow) {
+            return;
+        }
         if pressed {
             if self.rename.is_some() {
                 self.finish_rename(true);
@@ -2616,6 +2837,11 @@ impl App {
             }
             if self.usage.take().is_some() | self.palette.take().is_some() {
                 self.redraw();
+                return;
+            }
+            if button == Button::Left && self.voice_hit(position) {
+                self.dictate.swallow = true;
+                self.toggle_dictation();
                 return;
             }
             let hit = self.current_layout().map(|l| l.hit(position.x as f32, position.y as f32));
@@ -2913,11 +3139,26 @@ impl App {
         };
         let palette_progress = self.motion.palette.value(now);
         let fade = self.motion.fade.value(now);
+        let content_fits = voice_fits(layout.content, self.scale());
+        let (peek_to, open_to) = (
+            if self.voice_shown() && content_fits { 1.0 } else { 0.0 },
+            if self.dictate.phase == Phase::Listening { 1.0 } else { 0.0 },
+        );
+        let voice_time = self.duration(VOICE_TIME);
+        if self.motion.voice_peek.target() != peek_to {
+            self.motion.voice_peek.go(peek_to, voice_time, now);
+        }
+        if self.motion.voice_open.target() != open_to {
+            self.motion.voice_open.go(open_to, voice_time, now);
+        }
+        let (voice_peek, voice_open) = (self.motion.voice_peek.value(now), self.motion.voice_open.value(now));
         let motion = &self.motion;
         let mut animating = [motion.sidebar, motion.palette, motion.tab_x, motion.tab_w, motion.fade]
             .iter()
             .any(|t| t.running(now))
-            || motion.leaving.is_some_and(|(_, t)| t.running(now));
+            || motion.leaving.is_some_and(|(_, t)| t.running(now))
+            || motion.voice_peek.running(now)
+            || motion.voice_open.running(now);
         let scrolls: Vec<Option<(f32, f32)>> = visible.iter().map(|&id| self.scroll_position(id)).collect();
         let Some(state) = &mut self.state else { return false };
         state.window.set_title(&title);
@@ -3006,6 +3247,15 @@ impl App {
                 progress: palette_progress,
             }),
             fade,
+            voice: (voice_peek > 0.001).then_some(VoiceView {
+                peek: voice_peek,
+                open: voice_open,
+                listening: self.dictate.phase == Phase::Listening,
+                busy: matches!(self.dictate.phase, Phase::Asking | Phase::Finishing),
+                hover: self.dictate.hover,
+                level: if self.config.animations && !self.reduce_motion { self.dictate.level } else { 0.0 },
+                caption: &self.dictate.caption,
+            }),
         };
         let view = texture.texture.create_view(&Default::default());
         let size = (gpu.config.width, gpu.config.height);
@@ -3121,6 +3371,7 @@ impl ApplicationHandler<Event> for App {
         match event {
             Event::Session(id) => self.session_changed(event_loop, id),
             Event::Config => self.reload_config(),
+            Event::Voice(event) => self.voice_event(event),
             Event::OpenRequest => self.open_requested(),
             Event::Hotkey => self.summon(event_loop),
             Event::Models(result, announce) => {
@@ -3190,6 +3441,11 @@ impl ApplicationHandler<Event> for App {
         if self.save_at.is_some_and(|at| Instant::now() >= at) {
             self.save_session();
         }
+        // El reconocedor no entregó el texto final: se usa lo último que se entendió.
+        if self.dictate.deadline.is_some_and(|at| Instant::now() >= at) {
+            let text = std::mem::take(&mut self.dictate.caption);
+            self.voice_finish(text);
+        }
         let next = [self.pending_paste.as_ref().map(|p| p.0), self.pending_close.map(|p| p.0)]
             .into_iter()
             .flatten()
@@ -3245,7 +3501,7 @@ impl ApplicationHandler<Event> for App {
         } else {
             self.input_probe_at = None;
         }
-        let wake = [next.map(|at| at + CONFIRM), self.poll_at, self.next_pulse, self.save_at, self.telemetry_at, self.meter_at, self.input_probe_at].into_iter().flatten().min();
+        let wake = [next.map(|at| at + CONFIRM), self.poll_at, self.next_pulse, self.save_at, self.telemetry_at, self.meter_at, self.input_probe_at, self.dictate.deadline].into_iter().flatten().min();
         event_loop.set_control_flow(wake.map_or(ControlFlow::Wait, ControlFlow::WaitUntil));
         if changed {
             self.redraw();

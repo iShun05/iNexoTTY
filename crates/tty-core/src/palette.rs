@@ -52,12 +52,13 @@ pub enum Action {
     SetTarget,
     SetLhost,
     SendToAgent,
+    Dictate,
     /// Fragmento por su posición en la lista de la paleta.
     Snippet(usize),
 }
 
 /// Orden, nombre visible y atajo de macOS.
-pub const ACTIONS: [(Action, &str, &str); 50] = [
+pub const ACTIONS: [(Action, &str, &str); 51] = [
     (Action::NewTab, "Nueva pestaña", "⌘T"),
     (Action::SplitRight, "Dividir a la derecha", "⌘D"),
     (Action::SplitDown, "Dividir abajo", "⇧⌘D"),
@@ -108,6 +109,7 @@ pub const ACTIONS: [(Action, &str, &str); 50] = [
     (Action::SetTarget, "Fijar la IP del objetivo ($IP) con la selección", ""),
     (Action::SetLhost, "Fijar tu IP ($LHOST) con la selección", ""),
     (Action::SendToAgent, "Enviar la selección o la última salida a un agente", "⇧⌘E"),
+    (Action::Dictate, "Dictar con el micrófono a la IA del panel", "⇧⌘M"),
 ];
 
 /// Minúsculas sin tildes, para que «pestana» encuentre «Pestaña».
@@ -191,10 +193,17 @@ mod tests {
     }
 
     #[test]
+    fn el_dictado_se_encuentra_por_su_nombre() {
+        let mut p = Palette::default();
+        p.edit(|q| *q = "dictar".into());
+        assert_eq!(p.chosen(), Some(Action::Dictate));
+    }
+
+    #[test]
     fn seleccion_circular_y_reinicio() {
         let mut p = Palette::default();
         p.step(-1);
-        assert_eq!(p.chosen(), Some(Action::SendToAgent));
+        assert_eq!(p.chosen(), Some(Action::Dictate));
         let mut p = Palette { snippets: vec!["nmap".into()], ..Palette::default() };
         p.edit(|q| q.push_str("fragmento nmap"));
         assert_eq!(p.chosen(), Some(Action::Snippet(0)));

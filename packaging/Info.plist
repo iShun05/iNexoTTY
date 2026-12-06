@@ -21,6 +21,8 @@
     <key>NSDownloadsFolderUsageDescription</key><string>Un programa de la terminal quiere acceder a Descargas.</string>
     <key>NSRemovableVolumesUsageDescription</key><string>Un programa de la terminal quiere acceder a un disco externo.</string>
     <key>NSAppleEventsUsageDescription</key><string>Un programa de la terminal quiere controlar otra aplicación.</string>
+    <key>NSMicrophoneUsageDescription</key><string>iNexoTTY usa el micrófono para dictar tus mensajes a la IA con la que hablas. El audio no se guarda.</string>
+    <key>NSSpeechRecognitionUsageDescription</key><string>iNexoTTY convierte tu voz en texto para escribirlo en el panel de la IA. Se reconoce en tu Mac siempre que el idioma lo permite.</string>
     <key>NSLocalNetworkUsageDescription</key><string>Un programa de la terminal quiere usar la red local.</string>
 </dict>
 </plist>

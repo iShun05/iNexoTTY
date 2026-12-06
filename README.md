@@ -3,7 +3,7 @@
 <p align="center">Terminal nativa, rápida y modular, escrita en Rust, con libghostty-vt y dibujo por GPU.</p>
 <p align="center">[iNexo](https://github.com/iShun05/Nexo) · **iNexoTTY** · [iRelevo](https://github.com/iShun05/iRelevo)</p>
 <p align="center"><img src="docs/captura.png" width="900" alt="iNexoTTY con datos de ejemplo"></p>
-**Versión actual:** v0.28 · **Plataforma publicada:** macOS 13 o posterior, Apple Silicon (probada en macOS 27.2.1). Linux y Windows llegan en la fase 2.
+**Versión actual:** v0.29 · **Plataforma publicada:** macOS 13 o posterior, Apple Silicon (probada en macOS 27.2.1). Linux y Windows llegan en la fase 2.
 
 ## Descargar e instalar
 1. Descarga [iNexoTTY.zip](https://github.com/iShun05/iNexoTTY/releases/latest/download/iNexoTTY.zip).
@@ -39,6 +39,9 @@
 ## Agentes
 - **Avisos.** Si abres Claude Code desde la barra o la paleta, toca la campana al terminar o pedir permiso (solo en esa sesión; tus ajustes no cambian; `agent_bell = false` lo desactiva). Si lo abres escribiendo `claude`, puedes activarlo con `"preferredNotifChannel": "terminal_bell"` en sus ajustes. Codex ya toca la campana por defecto cuando su panel no tiene el foco.
 - **Uso** (paleta → «Uso de agentes»): tokens de las últimas 24 horas y 7 días por agente y modelo, y la cuota que informa Codex. Se calcula en tu Mac a partir de los registros de `~/.claude/projects` y `~/.codex/sessions`; solo se leen fechas, modelos y contadores, nunca las conversaciones, y nada sale del equipo.
+
+## Dictado por voz
+Cuando el panel con foco habla con una IA (Claude Code, Codex, Gemini, Antigravity, opencode u Ollama), se asoma un botón de micrófono en la esquina inferior derecha; en una terminal normal está oculto. Un clic empieza a escuchar y la píldora muestra lo que vas diciendo; otro clic (o ⇧⌘M) lo escribe en el panel de la IA **sin pulsar Intro**, para que lo revises. Esc cancela. En el primer uso macOS pide dos permisos, micrófono y reconocimiento de voz: pulsa «Permitir» en ambos. Si los denegaste, el aviso lo dice y un clic en el micrófono abre Ajustes. Se reconoce en el propio Mac siempre que el idioma lo permite (si no, usa los servidores de Apple y se avisa); el audio no se guarda. Ajustes: `voice = true` y `voice_language = "es-ES"`. Solo macOS, y desde `iNexoTTY.app`.
 
 ## Ollama, modelos locales y consumo
 
@@ -96,6 +99,7 @@ La búsqueda reconoce frases partidas por el ancho del panel. Si hay un programa
 | ⇧⌘R | grabar el panel en un texto de Descargas |
 | ⇧⌘O | copiar la salida de la última orden |
 | ⇧⌘E | enviar la selección o la última salida a un agente |
+| ⇧⌘M | dictar con el micrófono a la IA del panel (o el botón del micrófono de la esquina) |
 | ⌘ + clic | abrir enlace o mostrar archivo |
 | ⌘B | barra de sesiones |
 | ⌘F | buscar (⏎ anterior, ⇧⏎ siguiente, Esc salir) |
@@ -181,7 +185,8 @@ Con `INEXOTTY_SIGN_IDENTITY` se firma con tu certificado; sin ella, de forma loc
 ## Versiones y código fuente
 | Versión | Fecha | Cambios | Código |
 |---|---|---|---|
-| [`v0.28`](https://github.com/iShun05/iNexoTTY/releases/tag/v0.28) **(actual)** | 2026-12-06 | Búsqueda web con SearXNG propio y avisos claros | [Ver código](https://github.com/iShun05/iNexoTTY/tree/v0.28) · [ZIP](https://github.com/iShun05/iNexoTTY/archive/refs/tags/v0.28.zip) |
+| [`v0.29`](https://github.com/iShun05/iNexoTTY/releases/tag/v0.29) **(actual)** | 2026-12-06 | Botón de micrófono para dictar a la IA | [Ver código](https://github.com/iShun05/iNexoTTY/tree/v0.29) · [ZIP](https://github.com/iShun05/iNexoTTY/archive/refs/tags/v0.29.zip) |
+| [`v0.28`](https://github.com/iShun05/iNexoTTY/releases/tag/v0.28) | 2026-12-06 | Búsqueda web con SearXNG propio y avisos claros | [Ver código](https://github.com/iShun05/iNexoTTY/tree/v0.28) · [ZIP](https://github.com/iShun05/iNexoTTY/archive/refs/tags/v0.28.zip) |
 | [`v0.27`](https://github.com/iShun05/iNexoTTY/releases/tag/v0.27) | 2026-12-04 | Enviar a un agente e hipervínculos OSC 8 | [Ver código](https://github.com/iShun05/iNexoTTY/tree/v0.27) · [ZIP](https://github.com/iShun05/iNexoTTY/archive/refs/tags/v0.27.zip) |
 | [`v0.26`](https://github.com/iShun05/iNexoTTY/releases/tag/v0.26) | 2026-12-04 | Fragmentos con $IP, $LHOST y $PUERTO | [Ver código](https://github.com/iShun05/iNexoTTY/tree/v0.26) · [ZIP](https://github.com/iShun05/iNexoTTY/archive/refs/tags/v0.26.zip) |
 | [`v0.25`](https://github.com/iShun05/iNexoTTY/releases/tag/v0.25) | 2026-12-04 | Salida de la última orden, codificar y decodificar, copiar IP y hashes | [Ver código](https://github.com/iShun05/iNexoTTY/tree/v0.25) · [ZIP](https://github.com/iShun05/iNexoTTY/archive/refs/tags/v0.25.zip) |

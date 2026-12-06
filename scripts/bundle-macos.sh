@@ -26,7 +26,7 @@ cp packaging/Credits.rtf packaging/shell-integration.zsh THIRD_PARTY.md LICENSE 
 plutil -lint "$app/Contents/Info.plist" >/dev/null
 
 xattr -cr "$app"
-codesign --force --options runtime --sign "${INEXOTTY_SIGN_IDENTITY:--}" "$app"
+codesign --force --options runtime --entitlements packaging/inexotty.entitlements --sign "${INEXOTTY_SIGN_IDENTITY:--}" "$app"
 codesign --verify --deep --strict "$app"
 ditto -c -k --norsrc --noextattr --keepParent "$app" "$out/iNexoTTY.zip"
 echo "listo: $out/iNexoTTY.zip (v$version)"

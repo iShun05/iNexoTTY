@@ -6,7 +6,7 @@ use tty_core::{
     chrome::{Hit, Input, Kind, Layout},
     layout::Rect,
 };
-use tty_render::{Bar, Chart, Dashboard, Fonts, GridRenderer, Hover, MenuRow, MenuView, Palette, Pane, Scene, SideView, TabLabel, Tone, UsageView, menu_geometry};
+use tty_render::{Bar, Chart, Dashboard, Fonts, GridRenderer, Hover, MenuRow, MenuView, Palette, Pane, Scene, SideView, TabLabel, Tone, UsageView, VoiceView, menu_geometry, voice_geometry};
 use tty_vt::{Frame, Size, VtEngine};
 use tty_vt_ghostty::GhosttyEngine;
 
@@ -129,7 +129,7 @@ fn interfaz_y_terminal() {
     let pane = Pane { id: 1, area: c, frame: &text, selected: Some(&selected), marks: &[(0, 0, 7)], focused: true, preedit: "", banner: Some("Hay un programa en marcha. Repite la orden para cerrar."), link: &[], scroll: None };
     let tabs = [TabLabel { title: "zsh".into(), agent: None, attention: false }];
     let side = || SideView { filter: Filter::All, query: "", searching: false, pulse: 0.3 };
-    let scene = Scene { layout: &layout, panes: std::slice::from_ref(&pane), tabs: &tabs, active_tab: 0, highlight: layout.tabs[0], hover: Hover::default(), sidebar: side(), palette: None, usage: None, menu: None, fade: 0.0 };
+    let scene = Scene { layout: &layout, panes: std::slice::from_ref(&pane), tabs: &tabs, active_tab: 0, highlight: layout.tabs[0], hover: Hover::default(), sidebar: side(), palette: None, usage: None, menu: None, voice: None, fade: 0.0 };
     let image = gpu.draw(&scene, "sencilla");
     let (cw, ch) = gpu.renderer.cell_size();
     let margin = gpu.renderer.margin();
@@ -173,7 +173,7 @@ fn interfaz_y_terminal() {
         TabLabel { title: "zsh".into(), agent: None, attention: false },
     ];
     let hover = Hover { on: Some(Hit::Tab(1)), leaving: Some((Hit::Launch(Agent::Gemini), 0.6)) };
-    let scene = Scene { layout: &layout, panes: &panes, tabs: &tabs, active_tab: 0, highlight: layout.tabs[0], hover, sidebar: side(), palette: None, usage: None, menu: None, fade: 0.0 };
+    let scene = Scene { layout: &layout, panes: &panes, tabs: &tabs, active_tab: 0, highlight: layout.tabs[0], hover, sidebar: side(), palette: None, usage: None, menu: None, voice: None, fade: 0.0 };
     let image = gpu.draw(&scene, "completa");
     let claude = layout.items.iter().find(|i| matches!(&i.kind, Kind::Session(e) if e.pane == 1)).unwrap().rect;
     // La insignia es un velo del color del agente con su letra en ese color.
@@ -182,7 +182,7 @@ fn interfaz_y_terminal() {
 
     // Paleta abierta sobre todo lo anterior.
     let items = [("Nueva pestaña", "⌘T"), ("Dividir a la derecha", "⌘D"), ("Mostrar u ocultar la barra de sesiones", "⌘B")];
-    let scene = Scene { layout: &layout, panes: &panes, tabs: &tabs, active_tab: 0, highlight: layout.tabs[0], hover: Hover::default(), sidebar: side(), palette: Some(Palette { query: "di", items: &items, selected: 1, read_only: false, progress: 1.0 }), usage: None, menu: None, fade: 0.0 };
+    let scene = Scene { layout: &layout, panes: &panes, tabs: &tabs, active_tab: 0, highlight: layout.tabs[0], hover: Hover::default(), sidebar: side(), palette: Some(Palette { query: "di", items: &items, selected: 1, read_only: false, progress: 1.0 }), usage: None, menu: None, voice: None, fade: 0.0 };
     let behind = image.at(c.x + c.w - 40.0, c.y + c.h - 40.0);
     let image = gpu.draw(&scene, "paleta");
     assert!(image.at(c.x + c.w - 40.0, c.y + c.h - 40.0).1 <= behind.1, "el fondo se atenúa");
@@ -202,7 +202,7 @@ fn enlace_desplazamiento_y_atencion() {
         let link: &[(u16, u16, u16)] = if on { &[(0, 4, 21)] } else { &[] };
         let pane = Pane { id: 1, area: c, frame: &text, selected: None, marks: &[], focused: false, preedit: "", banner: None, link, scroll: on.then_some((0.5, 0.25)) };
         let tabs = [TabLabel { title: "a".into(), agent: None, attention: false }, TabLabel { title: "b".into(), agent: None, attention: on }];
-        let scene = Scene { layout: &layout, panes: std::slice::from_ref(&pane), tabs: &tabs, active_tab: 0, highlight: layout.tabs[0], hover: Hover::default(), sidebar: SideView { filter: Filter::All, query: "", searching: false, pulse: 0.0 }, palette: None, usage: None, menu: None, fade: 0.0 };
+        let scene = Scene { layout: &layout, panes: std::slice::from_ref(&pane), tabs: &tabs, active_tab: 0, highlight: layout.tabs[0], hover: Hover::default(), sidebar: SideView { filter: Filter::All, query: "", searching: false, pulse: 0.0 }, palette: None, usage: None, menu: None, voice: None, fade: 0.0 };
         let image = gpu.draw(&scene, if on { "uso" } else { "uso_sin" });
         let (_, ch) = gpu.renderer.cell_size();
         let margin = gpu.renderer.margin();
@@ -230,7 +230,7 @@ fn el_texto_desplazado_se_reutiliza_y_se_ve_igual() {
     let draw = |gpu: &mut Gpu, text: &Frame, name: &str| {
         let pane = Pane { id: 1, area: layout.content, frame: text, selected: None, marks: &[], focused: true, preedit: "", banner: None, link: &[], scroll: None };
         let side = SideView { filter: Filter::All, query: "", searching: false, pulse: 0.0 };
-        let scene = Scene { layout: &layout, panes: std::slice::from_ref(&pane), tabs: &tabs, active_tab: 0, highlight: layout.tabs[0], hover: Hover::default(), sidebar: side, palette: None, usage: None, menu: None, fade: 0.0 };
+        let scene = Scene { layout: &layout, panes: std::slice::from_ref(&pane), tabs: &tabs, active_tab: 0, highlight: layout.tabs[0], hover: Hover::default(), sidebar: side, palette: None, usage: None, menu: None, voice: None, fade: 0.0 };
         gpu.draw(&scene, name)
     };
     draw(&mut gpu, &before, "antes");
@@ -253,7 +253,7 @@ fn fondo_translucido() {
     let c = layout.content;
     let pane = Pane { id: 1, area: c, frame: &text, selected: None, marks: &[], focused: false, preedit: "", banner: None, link: &[], scroll: None };
     let tabs = [TabLabel { title: "zsh".into(), agent: None, attention: false }];
-    let scene = Scene { layout: &layout, panes: std::slice::from_ref(&pane), tabs: &tabs, active_tab: 0, highlight: layout.tabs[0], hover: Hover::default(), sidebar: SideView { filter: Filter::All, query: "", searching: false, pulse: 0.0 }, palette: None, usage: None, menu: None, fade: 0.0 };
+    let scene = Scene { layout: &layout, panes: std::slice::from_ref(&pane), tabs: &tabs, active_tab: 0, highlight: layout.tabs[0], hover: Hover::default(), sidebar: SideView { filter: Filter::All, query: "", searching: false, pulse: 0.0 }, palette: None, usage: None, menu: None, voice: None, fade: 0.0 };
     for (opacity, name) in [(1.0, "opaco"), (0.7, "translucido")] {
         gpu.renderer.set_opacity(opacity);
         let image = gpu.draw(&scene, name);
@@ -300,7 +300,7 @@ fn captura_de_ejemplo() {
         TabLabel { title: "zsh".into(), agent: None, attention: false },
     ];
     let side = SideView { filter: Filter::All, query: "", searching: false, pulse: 0.3 };
-    let scene = Scene { layout: &layout, panes: &panes, tabs: &tabs, active_tab: 0, highlight: layout.tabs[0], hover: Hover::default(), sidebar: side, palette: None, usage: None, menu: None, fade: 0.0 };
+    let scene = Scene { layout: &layout, panes: &panes, tabs: &tabs, active_tab: 0, highlight: layout.tabs[0], hover: Hover::default(), sidebar: side, palette: None, usage: None, menu: None, voice: None, fade: 0.0 };
     gpu.draw(&scene, "captura");
 }
 
@@ -359,7 +359,7 @@ fn consumo_con_graficos_y_datos() {
     ];
     let side = SideView { filter: Filter::All, query: "", searching: false, pulse: 0.3 };
     let data = dashboard();
-    let mut scene = Scene { layout: &layout, panes: std::slice::from_ref(&pane), tabs: &tabs, active_tab: 0, highlight: layout.tabs[0], hover: Hover::default(), sidebar: side, palette: None, usage: None, menu: None, fade: 0.0 };
+    let mut scene = Scene { layout: &layout, panes: std::slice::from_ref(&pane), tabs: &tabs, active_tab: 0, highlight: layout.tabs[0], hover: Hover::default(), sidebar: side, palette: None, usage: None, menu: None, voice: None, fade: 0.0 };
     scene.usage = Some(UsageView { title: "Consumo global", dashboard: &data, loading: false, cursor: 0, progress: 1.0 });
     let image = gpu.draw(&scene, "consumo");
     let panel = Rect { x: W as f32 / 2.0 - 310.0 * SCALE, y: 60.0, w: 620.0 * SCALE, h: 900.0 };
@@ -400,6 +400,7 @@ fn menu_de_terminal_con_interruptores() {
         layout: &layout, panes: std::slice::from_ref(&pane), tabs: &tabs, active_tab: 0, highlight: layout.tabs[0], hover: Hover::default(), sidebar: side,
         palette: None, usage: None,
         menu: Some(MenuView { title: "qwen3:4b-agente", subtitle: "Los cambios se aplican al siguiente mensaje", rows: &menu_rows, selected: 1, progress: 1.0 }),
+        voice: None,
         fade: 0.0,
     };
     let image = gpu.draw(&scene, "menu");
@@ -428,7 +429,7 @@ fn los_iconos_de_fuentes_nerd_no_desplazan_el_texto() {
     let pane = Pane { id: 1, area: c, frame: &text, selected: None, marks: &[], focused: true, preedit: "", banner: None, link: &[], scroll: None };
     let tabs = [TabLabel { title: "zsh".into(), agent: None, attention: false }];
     let side = SideView { filter: Filter::All, query: "", searching: false, pulse: 0.3 };
-    let scene = Scene { layout: &layout, panes: std::slice::from_ref(&pane), tabs: &tabs, active_tab: 0, highlight: layout.tabs[0], hover: Hover::default(), sidebar: side, palette: None, usage: None, menu: None, fade: 0.0 };
+    let scene = Scene { layout: &layout, panes: std::slice::from_ref(&pane), tabs: &tabs, active_tab: 0, highlight: layout.tabs[0], hover: Hover::default(), sidebar: side, palette: None, usage: None, menu: None, voice: None, fade: 0.0 };
     let image = gpu.draw(&scene, "iconos");
     let (cw, ch) = gpu.renderer.cell_size();
     let margin = gpu.renderer.margin();
@@ -468,7 +469,7 @@ fn captura_del_chat() {
     let pane = Pane { id: 1, area: layout.content, frame: &frame, selected: None, marks: &[], focused: true, preedit: "", banner: None, link: &[], scroll: None };
     let tabs = [TabLabel { title: "qwen3:4b-agente".into(), agent: Some(Agent::Ollama), attention: false }];
     let side = SideView { filter: Filter::All, query: "", searching: false, pulse: 0.3 };
-    let scene = Scene { layout: &layout, panes: std::slice::from_ref(&pane), tabs: &tabs, active_tab: 0, highlight: layout.tabs[0], hover: Hover::default(), sidebar: side, palette: None, usage: None, menu: None, fade: 0.0 };
+    let scene = Scene { layout: &layout, panes: std::slice::from_ref(&pane), tabs: &tabs, active_tab: 0, highlight: layout.tabs[0], hover: Hover::default(), sidebar: side, palette: None, usage: None, menu: None, voice: None, fade: 0.0 };
     let name = std::path::Path::new(&std::env::var_os("INEXOTTY_TRANSCRIPT").unwrap()).file_stem().unwrap().to_string_lossy().into_owned();
     gpu.draw(&scene, &name);
 }
@@ -490,10 +491,66 @@ fn el_medidor_de_tokens_se_ve_en_la_barra_sin_abrir_nada() {
     let pane = Pane { id: 1, area: layout.content, frame: &text, selected: None, marks: &[], focused: true, preedit: "", banner: None, link: &[], scroll: None };
     let tabs = [TabLabel { title: "qwen3:4b-agente".into(), agent: Some(Agent::Ollama), attention: false }];
     let side = SideView { filter: Filter::All, query: "", searching: false, pulse: 0.3 };
-    let scene = Scene { layout: &layout, panes: std::slice::from_ref(&pane), tabs: &tabs, active_tab: 0, highlight: layout.tabs[0], hover: Hover::default(), sidebar: side, palette: None, usage: None, menu: None, fade: 0.0 };
+    let scene = Scene { layout: &layout, panes: std::slice::from_ref(&pane), tabs: &tabs, active_tab: 0, highlight: layout.tabs[0], hover: Hover::default(), sidebar: side, palette: None, usage: None, menu: None, voice: None, fade: 0.0 };
     let image = gpu.draw(&scene, "medidor");
     let meter = layout.items.iter().find(|i| matches!(i.kind, Kind::Meter(_))).unwrap().rect;
     let mint = |p: Rgb| p.0.abs_diff(0x9e) < 40 && p.1.abs_diff(0xe6) < 40 && p.2.abs_diff(0xc8) < 40;
     assert!(image.count(meter, mint) > 60, "curva y cifra del medidor");
     assert!(image.count(meter, |p| p.0 > 120) > 100, "texto del reparto y de la memoria");
+}
+
+#[test]
+fn boton_de_voz() {
+    let Some(mut gpu) = Gpu::new() else { return };
+    let text = frame("$ claude\r\n> hola");
+    let layout = Layout::compute(&Input { width: W as f32, height: H as f32, scale: SCALE, sidebar: 0.0, tabs: 1, fullscreen: false, rows: &[], scroll: 0.0 });
+    let content = layout.content;
+    let pane = Pane { id: 1, area: content, frame: &text, selected: None, marks: &[], focused: true, preedit: "", banner: None, link: &[], scroll: None };
+    let tabs = [TabLabel { title: "claude".into(), agent: Some(Agent::Claude), attention: false }];
+    let side = || SideView { filter: Filter::All, query: "", searching: false, pulse: 0.0 };
+    let mut scene = Scene { layout: &layout, panes: std::slice::from_ref(&pane), tabs: &tabs, active_tab: 0, highlight: layout.tabs[0], hover: Hover::default(), sidebar: side(), palette: None, usage: None, menu: None, voice: None, fade: 0.0 };
+    let hidden = gpu.draw(&scene, "voz_oculta");
+
+    // En reposo: un círculo con el micrófono, en la esquina, sin tocar el resto.
+    let rest = voice_geometry(content, SCALE, 0.0);
+    scene.voice = Some(VoiceView { peek: 1.0, ..VoiceView::default() });
+    let idle = gpu.draw(&scene, "voz_reposo");
+    let differs = |a: &Image, b: &Image, r: Rect| {
+        let mut n = 0;
+        for y in r.y as usize..(r.y + r.h) as usize {
+            for x in r.x as usize..(r.x + r.w) as usize {
+                let (p, q) = (a.at(x as f32, y as f32), b.at(x as f32, y as f32));
+                n += usize::from(p.0.abs_diff(q.0) > 8 || p.1.abs_diff(q.1) > 8 || p.2.abs_diff(q.2) > 8);
+            }
+        }
+        n
+    };
+    assert!(differs(&hidden, &idle, rest) > 600, "el botón se ve en su esquina");
+    let around = Rect { x: content.x + 20.0, y: content.y + 20.0, w: content.w / 2.0, h: content.h / 2.0 };
+    assert_eq!(differs(&hidden, &idle, around), 0, "no toca el resto del contenido");
+
+    // A medio asomar se ve menos que del todo.
+    scene.voice = Some(VoiceView { peek: 0.4, ..VoiceView::default() });
+    let half = gpu.draw(&scene, "voz_asomando");
+    assert!(differs(&hidden, &half, rest) < differs(&hidden, &idle, rest), "se va asomando");
+
+    // Escuchando: píldora con el texto y el disco de acento.
+    let open = voice_geometry(content, SCALE, 1.0);
+    scene.voice = Some(VoiceView { peek: 1.0, open: 1.0, listening: true, level: 0.6, caption: "abre el archivo de configuración y revisa los permisos del micrófono", ..VoiceView::default() });
+    let listening = gpu.draw(&scene, "voz_escuchando");
+    let accent = |p: Rgb| p.0.abs_diff(0x9e) < 30 && p.1.abs_diff(0xe6) < 30 && p.2.abs_diff(0xc8) < 30;
+    let icon = Rect { x: open.x + open.w - open.h, ..open };
+    assert!(listening.count(icon, accent) > 1500, "disco de acento al escuchar");
+    assert_eq!(hidden.count(icon, accent), 0);
+    let text_area = Rect { x: open.x + 16.0 * SCALE, w: open.w - open.h - 24.0 * SCALE, ..open };
+    let light = |p: Rgb| p.0 > 150 && p.1 > 150 && p.2 > 150;
+    assert!(listening.count(text_area, light) > 150, "se lee lo que se va diciendo");
+    assert!(open.w > rest.w * 5.0 && open.x + open.w == rest.x + rest.w);
+
+    // Con un menú abierto el botón queda debajo del velo y no se dibuja.
+    let rows = [MenuRow { label: "Internet", value: "", toggle: Some(true), danger: false }];
+    scene.menu = Some(MenuView { title: "claude", subtitle: "", rows: &rows, selected: 0, progress: 1.0 });
+    let covered = gpu.draw(&scene, "voz_con_menu");
+    assert!(listening.count(icon, accent) > 0);
+    assert_eq!(covered.count(icon, accent), 0, "oculto con un panel abierto");
 }

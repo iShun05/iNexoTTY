@@ -161,6 +161,10 @@ pub struct Config {
     pub agent_bell: bool,
     /// Guarda muestras de consumo en este equipo.
     pub usage_history: bool,
+    /// Botón del micrófono para dictar a una IA.
+    pub voice: bool,
+    /// Idioma del dictado (por ejemplo `es-ES` o `en-US`).
+    pub voice_language: String,
     /// Atajo para mostrar u ocultar la app desde cualquier sitio; vacío, ninguno.
     pub hotkey: String,
     /// Opacidad del fondo, de 0.5 a 1 (opaco).
@@ -193,6 +197,8 @@ impl Default for Config {
             restore_session: true,
             agent_bell: true,
             usage_history: true,
+            voice: true,
+            voice_language: "es-ES".into(),
             hotkey: String::new(),
             opacity: 1.0,
             blur: false,
@@ -213,6 +219,8 @@ pub const TEMPLATE: &str = r##"# Configuración de iNexoTTY. Se aplica al guarda
 # restore_session = true              # recupera pestañas y carpetas al abrir
 # agent_bell = true                   # Claude Code avisa con la campana si se abre desde aquí
 # usage_history = true                # conserva el historial local de consumo
+# voice = true                        # botón del micrófono al hablar con una IA
+# voice_language = "es-ES"            # idioma del dictado
 # hotkey = "control+Backquote"        # mostrar u ocultar desde cualquier app
 # opacity = 1.0                       # de 0.5 a 1; fondo translúcido
 # blur = false                        # desenfoque con fondo translúcido
@@ -247,6 +255,10 @@ pub fn parse(text: &str) -> Result<Config, String> {
     }
     if !(0.5..=1.0).contains(&config.opacity) {
         return Err("opacity debe estar entre 0.5 y 1".into());
+    }
+    let language = &config.voice_language;
+    if language.is_empty() || language.len() > 16 || !language.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_') {
+        return Err("voice_language debe ser un idioma como es-ES o en-US".into());
     }
     if config.scrollback > 1_000_000 {
         return Err("scrollback no puede superar 1000000".into());
@@ -340,6 +352,16 @@ mod tests {
         assert_eq!(c.theme.foreground, Theme::preset("polar").unwrap().foreground);
         assert!(parse("[theme]\nname = \"rosa\"").unwrap_err().contains("tema desconocido"));
         assert!(parse("[theme]\ncolor = 1").is_err());
+    }
+
+    #[test]
+    fn el_dictado_tiene_valores_y_valida_el_idioma() {
+        let c = parse("").unwrap();
+        assert!(c.voice);
+        assert_eq!(c.voice_language, "es-ES");
+        assert_eq!(parse("voice = false\nvoice_language = \"en-US\"").unwrap().voice_language, "en-US");
+        assert!(parse("voice_language = \"\"").is_err());
+        assert!(parse("voice_language = \"es ES\"").is_err());
     }
 
     #[test]

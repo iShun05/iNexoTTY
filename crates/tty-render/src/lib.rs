@@ -7,6 +7,7 @@ mod glyphs;
 mod panels;
 mod shapes;
 mod ui;
+mod voice;
 
 use std::{collections::HashMap, rc::Rc, time::{Duration, Instant}};
 
@@ -26,6 +27,7 @@ use tty_vt::{Cell, Color, Frame, Row};
 
 pub use panels::{Bar, Chart, Dashboard, MenuRow, MenuView, Tone, UsageView, menu_geometry};
 pub use ui::{Hover, Palette, SideView, TabLabel};
+pub use voice::{VoiceView, voice_fits, voice_geometry};
 pub use glyphon::FontSystem as Fonts;
 
 /// Margen interior de la terminal, en puntos.
@@ -91,6 +93,8 @@ pub struct Scene<'a> {
     pub usage: Option<UsageView<'a>>,
     /// Ajustes de una terminal.
     pub menu: Option<MenuView<'a>>,
+    /// Botón del micrófono, asomado en la esquina inferior derecha.
+    pub voice: Option<VoiceView<'a>>,
     /// Velo sobre el contenido al cambiar de pestaña (1 opaco, 0 nada).
     pub fade: f32,
 }
@@ -729,6 +733,9 @@ impl GridRenderer {
         if scene.fade > 0.001 {
             let inner = Rect { x: content.x + 1.0, y: content.y + 1.0, w: content.w - 2.0, h: content.h - 2.0 };
             middle.shapes.push(self.fill(inner, tokens.surface, scene.fade.min(1.0), radius));
+        }
+        if let Some(voice) = &scene.voice {
+            self.draw_voice(content, voice, &mut top);
         }
         if let Some(palette) = &scene.palette {
             // Los avisos quedan detrás del velo de la paleta.

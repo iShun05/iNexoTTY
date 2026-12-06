@@ -1,5 +1,23 @@
 # Historial de iNexoTTY
 
+## v0.29 — 2026-12-06
+
+**Afecta a macOS**
+
+**Añadido**
+- **Botón de micrófono para hablar con una IA.** En la esquina inferior derecha del contenido, redondeado, se asoma solo cuando el panel con foco es una conversación con Claude Code, Codex, Gemini, Antigravity, opencode u Ollama (y se esconde en una terminal normal). Un clic empieza a escuchar, la píldora se ensancha con lo que vas diciendo y el aro sigue el volumen de tu voz; otro clic (o ⇧⌘M) termina y escribe el texto en el panel de la IA como un pegado y **sin pulsar Intro**, para que lo revises. Esc cancela.
+- **Permisos resueltos de antemano:** textos de uso del micrófono y del reconocimiento de voz en `Info.plist`, derecho `com.apple.security.device.audio-input` en la firma, y petición ordenada de ambos permisos al primer uso. Si alguno está denegado, el aviso lo dice y un clic en el micrófono abre el panel de Ajustes correspondiente.
+- **Reconocimiento en tu Mac** siempre que el idioma lo permite; si no, usa los servidores de Apple y la app lo avisa. El audio no se guarda.
+- Ajustes TOML `voice = true` y `voice_language = "es-ES"`; acción «Dictar con el micrófono a la IA del panel» en la paleta.
+
+**Notas**
+- Solo macOS. En otros sistemas el dictado avisa de que no está disponible.
+- Con «reducir movimiento» el botón aparece sin deslizarse y el aro no late.
+- Con un binario suelto (sin `iNexoTTY.app`) el dictado se desactiva con un aviso, porque macOS cierra una app sin textos de permiso al pedirlos.
+
+**Archivos y pruebas**
+- `crates/tty-app/src/{voice,voice_stub,window,main}.rs`, `crates/tty-render/src/{voice,lib}.rs`, `crates/tty-core/src/palette.rs`, `crates/tty-config/src/lib.rs`, `packaging/{Info.plist,inexotty.entitlements}`, `scripts/bundle-macos.sh`, `specs/009-dictado-por-voz/`. Pruebas y clippy sin fallos (geometría, recorte del texto, dibujo del botón en cinco estados, configuración, paleta). Los permisos reales y el reconocimiento de voz requieren tu clic y tu voz: no se han podido probar de forma automática.
+
 ## v0.28 — 2026-12-06
 
 **Afecta a macOS**

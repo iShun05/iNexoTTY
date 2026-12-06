@@ -7,6 +7,11 @@ mod keys;
 mod menu;
 mod telemetry;
 mod usage_view;
+#[cfg(target_os = "macos")]
+mod voice;
+#[cfg(not(target_os = "macos"))]
+#[path = "voice_stub.rs"]
+mod voice;
 mod window;
 
 use std::{error::Error, time::Instant};
