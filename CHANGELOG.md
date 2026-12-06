@@ -1,5 +1,20 @@
 # Historial de iNexoTTY
 
+## v0.28 — 2026-12-06
+
+**Afecta a macOS**
+
+**Cambiado**
+- **«Buscar en internet» usa tu SearXNG local** si está configurado (el `SEARXNG_URL` de `mcp.json` o `INEXOTTY_SEARXNG`), sin depender del plugin. Antes solo consultaba Wikipedia y las respuestas instantáneas de DuckDuckGo, que no tienen datos del momento (tiempo, últimos vídeos). Solo se aceptan direcciones locales (`127.0.0.1` o `localhost`).
+- La descripción de la herramienta pide al modelo leer con `read_web` el enlace adecuado cuando busca datos del momento, en lugar de contestar que no hay información.
+
+**Corregido**
+- **Búsquedas que fallaban siempre** («SearXNG server Error (404)» y «Sin resultados»): ahora, si SearXNG no responde, el error dice dónde lo buscó y cómo arrancarlo (`docker start searxng`), y se recurre a Wikipedia con un aviso.
+- **README:** SearXNG pasa al puerto 8889; en el 8888 chocaba con otros contenedores (un Apache respondía 404 y SearXNG no arrancaba).
+
+**Archivos y pruebas**
+- `crates/tty-assistant/src/lib.rs`, `README.md`. Pruebas de `tty-assistant` y clippy sin fallos; prueba nueva con respuestas de SearXNG simuladas y prueba real contra SearXNG (temperaturas de Valencia y vídeos de un canal). Probado también con SearXNG caído. Sin probar a mano en la ventana.
+
 ## v0.27 — 2026-12-04
 
 **Afecta a macOS**

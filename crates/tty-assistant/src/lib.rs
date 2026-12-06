@@ -217,7 +217,7 @@ const EQUIPMENT_TOOLS: [&str; 4] = ["create_file", "trash_file", "reveal_workspa
 
 fn builtin_tools() -> Vec<Value> {
     vec![
-        json!({"type":"function", "function":{"name":"search_web", "description":"Busca en Wikipedia y en las respuestas instantáneas de DuckDuckGo con permiso del usuario. Devuelve títulos, resúmenes y enlaces; para leer una página completa usa read_web", "parameters":{"type":"object", "required":["query"], "properties":{"query":{"type":"string"}}}}}),
+        json!({"type":"function", "function":{"name":"search_web", "description":"Busca en internet (SearXNG local si está configurado; si no, Wikipedia y DuckDuckGo) con permiso del usuario. Devuelve títulos, resúmenes y enlaces. Para datos del momento (tiempo, precios, último vídeo) lee con read_web el enlace más adecuado en vez de responder que no hay datos", "parameters":{"type":"object", "required":["query"], "properties":{"query":{"type":"string"}}}}}),
         json!({"type":"function", "function":{"name":"read_web", "description":"Lee una página HTTPS pública con permiso del usuario", "parameters":{"type":"object", "required":["url"], "properties":{"url":{"type":"string"}}}}}),
         json!({"type":"function", "function":{"name":"create_file", "description":"Crea un archivo nuevo, sin sobrescribir. Sin ruta absoluta se guarda en la carpeta de Descargas del usuario; para otra ubicación indica una ruta absoluta dentro de su carpeta personal. Se crean las carpetas que falten", "parameters":{"type":"object", "required":["path", "content"], "properties":{"path":{"type":"string"}, "content":{"type":"string"}}}}}),
         json!({"type":"function", "function":{"name":"trash_file", "description":"Mueve un archivo a la Papelera, de donde se puede recuperar. Sin ruta absoluta se busca en la carpeta de Descargas del usuario. No mueve carpetas. Es la única forma de borrar", "parameters":{"type":"object", "required":["path"], "properties":{"path":{"type":"string"}}}}}),
@@ -687,15 +687,81 @@ fn fetch_fixed(url: &str) -> Result<String, String> {
     curl(&["--max-time", "10", "--proto", "=https", "--user-agent", agent, "--", url], None)
 }
 
-/// Busca en Wikipedia (en español y, si no hay resultados, en inglés) y en las respuestas
-/// instantáneas de DuckDuckGo. Los destinos son fijos y por HTTPS: el modelo solo elige el
-/// texto de la consulta. Para una búsqueda web completa se activa un plugin MCP de búsqueda.
+/// Dirección de un SearXNG propio: `INEXOTTY_SEARXNG` o el `SEARXNG_URL` de algún servidor
+/// de `mcp.json`. Solo se acepta un servidor local (`http://127.0.0.1:…` o `localhost`).
+fn searxng_base() -> Option<String> {
+    let from_env = std::env::var("INEXOTTY_SEARXNG").ok();
+    let from_mcp = || {
+        mcp::load_config()
+            .ok()?
+            .into_iter()
+            .find_map(|server| server.env.get("SEARXNG_URL").cloned())
+    };
+    let raw = from_env.or_else(from_mcp)?;
+    let mut base = raw.trim().to_owned();
+    if !base.ends_with('/') {
+        base.push('/');
+    }
+    is_local_base(&base).then_some(base)
+}
+
+/// Resultados de la API JSON de SearXNG: respuestas directas, ficha y los primeros enlaces.
+fn parse_searxng(body: &str) -> Option<String> {
+    let json: Value = serde_json::from_str(body).ok()?;
+    let mut lines = String::new();
+    for answer in json["answers"].as_array().into_iter().flatten().take(2) {
+        let text = answer.as_str().or_else(|| answer["answer"].as_str()).unwrap_or("");
+        if !text.is_empty() {
+            lines.push_str(&format!("- Respuesta: {}\n", strip_tags(text)));
+        }
+    }
+    if let Some(info) = json["infoboxes"].as_array().and_then(|a| a.first()) {
+        let content = info["content"].as_str().unwrap_or("");
+        if !content.is_empty() {
+            let short: String = strip_tags(content).chars().take(400).collect();
+            lines.push_str(&format!("- {}: {short}\n", info["infobox"].as_str().unwrap_or("Ficha")));
+        }
+    }
+    for hit in json["results"].as_array().into_iter().flatten().take(8) {
+        let (Some(title), Some(link)) = (hit["title"].as_str(), hit["url"].as_str()) else { continue };
+        let snippet: String = strip_tags(hit["content"].as_str().unwrap_or("")).chars().take(300).collect();
+        let date = hit["publishedDate"].as_str().map(|d| format!(" [{}]", d.get(..10).unwrap_or(d))).unwrap_or_default();
+        lines.push_str(&format!("- {}{date}: {snippet} ({link})\n", strip_tags(title)));
+    }
+    (!lines.is_empty()).then_some(lines)
+}
+
+/// Consulta el SearXNG local. El error explica qué revisar, porque el modelo lo repite tal cual.
+fn search_searxng(base: &str, encoded: &str) -> Result<String, String> {
+    let url = format!("{base}search?q={encoded}&format=json&language=es-ES&safesearch=1");
+    let body = curl(&["--max-time", "15", "--proto", "=http", "--", &url], None).map_err(|e| {
+        format!("SearXNG no responde en {base} ({e}). Comprueba que está arrancado: docker start searxng")
+    })?;
+    parse_searxng(&body).ok_or_else(|| {
+        if serde_json::from_str::<Value>(&body).is_ok() {
+            "SearXNG no encontró resultados".to_owned()
+        } else {
+            format!("{base} no es un SearXNG con la salida JSON activada (search.formats: [html, json])")
+        }
+    })
+}
+
+/// Busca primero en el SearXNG propio, si está configurado, y si no hay resultados en
+/// Wikipedia (en español y, si no, en inglés) y en las respuestas instantáneas de DuckDuckGo.
+/// Los destinos son fijos: el modelo solo elige el texto de la consulta.
 pub fn search_web(query: &str) -> Result<String, String> {
     let query = query.trim();
     if query.is_empty() || query.chars().count() > 200 || query.chars().any(char::is_control) {
         return Err("Consulta no válida".into());
     }
     let encoded: String = url::form_urlencoded::byte_serialize(query.as_bytes()).collect();
+    let mut searxng_error = None;
+    if let Some(base) = searxng_base() {
+        match search_searxng(&base, &encoded) {
+            Ok(found) => return Ok(format!("Web (SearXNG):\n{found}")),
+            Err(error) => searxng_error = Some(error),
+        }
+    }
     let mut out = String::new();
     for lang in ["es", "en"] {
         let url = format!(
@@ -739,10 +805,11 @@ pub fn search_web(query: &str) -> Result<String, String> {
             out.push_str(&lines);
         }
     }
-    if out.is_empty() {
-        Err("Sin resultados. Para una búsqueda web completa activa un plugin MCP de búsqueda.".into())
-    } else {
-        Ok(out)
+    match (out.is_empty(), searxng_error) {
+        (true, Some(error)) => Err(format!("Sin resultados en Wikipedia. {error}")),
+        (true, None) => Err("Sin resultados en Wikipedia ni DuckDuckGo. Para buscar en toda la web configura SearXNG (README, «Búsqueda completa»).".into()),
+        (false, Some(error)) => Ok(format!("Aviso: {error}. Resultados limitados:\n{out}")),
+        (false, None) => Ok(out),
     }
 }
 
@@ -1769,6 +1836,29 @@ mod tests {
         assert_eq!(strip_tags("un <span class=\"x\">dato</span> &amp; &quot;otro&quot;"), "un dato & \"otro\"");
         assert!(search_web("").is_err());
         assert!(search_web("a\nb").is_err());
+    }
+
+    #[test]
+    fn resultados_de_searxng() {
+        let body = r#"{"answers":["21 °C"],"results":[{"title":"El <b>tiempo</b>","url":"https://example.com/t","content":"Hoy &amp; mañana","publishedDate":"2026-12-05T10:00:00"},{"title":"Sin enlace"}]}"#;
+        let found = parse_searxng(body).unwrap();
+        assert!(found.contains("- Respuesta: 21 °C"), "{found}");
+        assert!(found.contains("- El tiempo [2026-12-05]: Hoy & mañana (https://example.com/t)"), "{found}");
+        assert!(!found.contains("Sin enlace"));
+        assert_eq!(parse_searxng(r#"{"results":[]}"#), None);
+        assert_eq!(parse_searxng("<html>404</html>"), None);
+        // Solo servidores locales: una dirección externa no se usa nunca.
+        assert!(is_local_base("http://127.0.0.1:8889/"));
+        assert!(!is_local_base("http://searx.example.com/"));
+        assert!(!is_local_base("https://127.0.0.1:8889/"));
+    }
+
+    #[test]
+    #[ignore = "requiere SearXNG local en INEXOTTY_SEARXNG"]
+    fn busca_en_searxng() {
+        let found = search_web("temperatura actual en Valencia").unwrap();
+        assert!(found.starts_with("Web (SearXNG)"), "{found}");
+        println!("{found}");
     }
 
     #[test]

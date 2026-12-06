@@ -3,7 +3,7 @@
 <p align="center">Terminal nativa, rápida y modular, escrita en Rust, con libghostty-vt y dibujo por GPU.</p>
 <p align="center">[iNexo](https://github.com/iShun05/Nexo) · **iNexoTTY** · [iRelevo](https://github.com/iShun05/iRelevo)</p>
 <p align="center"><img src="docs/captura.png" width="900" alt="iNexoTTY con datos de ejemplo"></p>
-**Versión actual:** v0.27 · **Plataforma publicada:** macOS 13 o posterior, Apple Silicon (probada en macOS 27.2.1). Linux y Windows llegan en la fase 2.
+**Versión actual:** v0.28 · **Plataforma publicada:** macOS 13 o posterior, Apple Silicon (probada en macOS 27.2.1). Linux y Windows llegan en la fase 2.
 
 ## Descargar e instalar
 1. Descarga [iNexoTTY.zip](https://github.com/iShun05/iNexoTTY/releases/latest/download/iNexoTTY.zip).
@@ -70,15 +70,15 @@ Con un ajuste apagado, esas herramientas ni se le ofrecen al modelo. `/ajustes` 
 { "mcpServers": { "nombre": { "command": "npx", "args": ["-y", "paquete"], "env": {} } } }
 ```
 
-Los servidores arrancan al abrir el chat (si «Plugins» está encendido y hay alguno configurado) y se cierran al apagarlos. Un plugin de búsqueda web te da una búsqueda completa, más allá de Wikipedia.
+Los servidores arrancan al abrir el chat (si «Plugins» está encendido y hay alguno configurado) y se cierran al apagarlos. Con SearXNG configurado, «Buscar en internet» lo usa directamente, sin necesidad del plugin; si no responde, avisa y recurre a Wikipedia.
 
 Búsqueda completa y local con [SearXNG](https://github.com/searxng/searxng) (Docker) y el servidor MCP `mcp-searxng`. Crea `~/.config/inexotty/searxng/settings.yml` con `use_default_settings: true`, una `secret_key` propia, `server.limiter: false` y `search.formats: [html, json]`, y arráncalo solo en local:
 
 ```sh
-docker run -d --name searxng -p 127.0.0.1:8888:8080 -v ~/.config/inexotty/searxng:/etc/searxng searxng/searxng:latest
+docker run -d --name searxng -p 127.0.0.1:8889:8080 -v ~/.config/inexotty/searxng:/etc/searxng searxng/searxng:latest
 ```
 
-Después añade a `mcp.json` `"searxng": { "command": "npx", "args": ["-y", "mcp-searxng@2.12.0"], "env": { "SEARXNG_URL": "http://127.0.0.1:8888" } }`. Tras reiniciar el equipo, `docker start searxng` lo vuelve a levantar.
+Después añade a `mcp.json` `"searxng": { "command": "npx", "args": ["-y", "mcp-searxng@2.12.0"], "env": { "SEARXNG_URL": "http://127.0.0.1:8889" } }`. La búsqueda integrada toma esa misma dirección (o `INEXOTTY_SEARXNG`) y solo acepta un servidor local. Usa un puerto libre: si otro contenedor ocupa el mismo (p. ej. un Apache en el 8888), SearXNG no arranca y la búsqueda devuelve 404. Tras reiniciar el equipo, `docker start searxng` lo vuelve a levantar.
 
 **Liberar RAM de Ollama** aparece en la barra solo cuando hay modelos cargados, y descarga todos conservando los pesos en disco. El historial de consumo guarda cifras, sin registrar las conversaciones.
 
@@ -181,7 +181,8 @@ Con `INEXOTTY_SIGN_IDENTITY` se firma con tu certificado; sin ella, de forma loc
 ## Versiones y código fuente
 | Versión | Fecha | Cambios | Código |
 |---|---|---|---|
-| [`v0.27`](https://github.com/iShun05/iNexoTTY/releases/tag/v0.27) **(actual)** | 2026-12-04 | Enviar a un agente e hipervínculos OSC 8 | [Ver código](https://github.com/iShun05/iNexoTTY/tree/v0.27) · [ZIP](https://github.com/iShun05/iNexoTTY/archive/refs/tags/v0.27.zip) |
+| [`v0.28`](https://github.com/iShun05/iNexoTTY/releases/tag/v0.28) **(actual)** | 2026-12-06 | Búsqueda web con SearXNG propio y avisos claros | [Ver código](https://github.com/iShun05/iNexoTTY/tree/v0.28) · [ZIP](https://github.com/iShun05/iNexoTTY/archive/refs/tags/v0.28.zip) |
+| [`v0.27`](https://github.com/iShun05/iNexoTTY/releases/tag/v0.27) | 2026-12-04 | Enviar a un agente e hipervínculos OSC 8 | [Ver código](https://github.com/iShun05/iNexoTTY/tree/v0.27) · [ZIP](https://github.com/iShun05/iNexoTTY/archive/refs/tags/v0.27.zip) |
 | [`v0.26`](https://github.com/iShun05/iNexoTTY/releases/tag/v0.26) | 2026-12-04 | Fragmentos con $IP, $LHOST y $PUERTO | [Ver código](https://github.com/iShun05/iNexoTTY/tree/v0.26) · [ZIP](https://github.com/iShun05/iNexoTTY/archive/refs/tags/v0.26.zip) |
 | [`v0.25`](https://github.com/iShun05/iNexoTTY/releases/tag/v0.25) | 2026-12-04 | Salida de la última orden, codificar y decodificar, copiar IP y hashes | [Ver código](https://github.com/iShun05/iNexoTTY/tree/v0.25) · [ZIP](https://github.com/iShun05/iNexoTTY/archive/refs/tags/v0.25.zip) |
 | [`v0.24`](https://github.com/iShun05/iNexoTTY/releases/tag/v0.24) | 2026-12-04 | Escribir en todos los paneles, grabar paneles y barra despejada | [Ver código](https://github.com/iShun05/iNexoTTY/tree/v0.24) · [ZIP](https://github.com/iShun05/iNexoTTY/archive/refs/tags/v0.24.zip) |
