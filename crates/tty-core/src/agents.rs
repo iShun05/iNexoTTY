@@ -101,7 +101,9 @@ impl Agent {
 
     /// Está instalado en alguna de las carpetas.
     pub fn installed(self, directories: &[PathBuf]) -> bool {
-        directories.iter().any(|dir| dir.join(self.command()).is_file())
+        // En Windows los lanzadores suelen ser `.cmd` o `.exe`.
+        let names: &[&str] = if cfg!(windows) { &["", ".exe", ".cmd", ".bat"] } else { &[""] };
+        directories.iter().any(|dir| names.iter().any(|ext| dir.join(format!("{}{ext}", self.command())).is_file()))
     }
 }
 

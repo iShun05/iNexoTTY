@@ -284,6 +284,22 @@ pub fn default_path() -> Option<PathBuf> {
     Some(PathBuf::from(home).join(".config/inexotty/config.toml"))
 }
 
+/// Carpeta de datos de la app: Application Support, `%APPDATA%` o `$XDG_DATA_HOME`.
+pub fn data_dir() -> Option<PathBuf> {
+    let env = |key| std::env::var_os(key).map(PathBuf::from).filter(|p| p.is_absolute());
+    data_dir_in(env("HOME").or_else(|| env("USERPROFILE")), env("APPDATA"), env("XDG_DATA_HOME"))
+}
+
+fn data_dir_in(home: Option<PathBuf>, appdata: Option<PathBuf>, xdg: Option<PathBuf>) -> Option<PathBuf> {
+    if cfg!(target_os = "macos") {
+        Some(home?.join("Library/Application Support/iNexoTTY"))
+    } else if cfg!(windows) {
+        Some(appdata.or_else(|| home.map(|h| h.join("AppData/Roaming")))?.join("iNexoTTY"))
+    } else {
+        Some(xdg.or_else(|| home.map(|h| h.join(".local/share")))?.join("inexotty"))
+    }
+}
+
 pub fn ensure_file(path: &Path) -> std::io::Result<()> {
     if path.exists() {
         return Ok(());
@@ -313,6 +329,21 @@ pub fn watch(path: &Path, changed: impl Fn() + Send + 'static) -> Option<notify:
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn carpeta_de_datos_segun_sistema() {
+        let p = |s: &str| Some(std::path::PathBuf::from(s));
+        let got = super::data_dir_in(p("/h"), p("/h/AppData/Roaming"), p("/x"));
+        let expected = if cfg!(target_os = "macos") {
+            "/h/Library/Application Support/iNexoTTY"
+        } else if cfg!(windows) {
+            "/h/AppData/Roaming/iNexoTTY"
+        } else {
+            "/x/inexotty"
+        };
+        assert_eq!(got, p(expected));
+        assert_eq!(super::data_dir_in(None, None, None), None);
+    }
+
     use super::*;
 
     #[test]

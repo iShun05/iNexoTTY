@@ -38,8 +38,7 @@ pub fn config_path() -> Option<PathBuf> {
     if let Some(path) = std::env::var_os("INEXOTTY_MCP") {
         return Some(path.into());
     }
-    let home = std::env::var_os("HOME")?;
-    Some(PathBuf::from(home).join(".config/inexotty/mcp.json"))
+    Some(crate::home_dir()?.join(".config/inexotty/mcp.json"))
 }
 
 /// Lee los servidores del archivo; sin archivo no hay servidores y no es un error.
@@ -81,7 +80,7 @@ pub fn parse_config(text: &str) -> Result<Vec<ServerConfig>, String> {
 /// Carpetas donde buscar programas: la app abierta desde el Finder no recibe el `PATH` de la shell.
 fn search_dirs() -> Vec<PathBuf> {
     let mut dirs: Vec<PathBuf> = std::env::var_os("PATH").map(|p| std::env::split_paths(&p).collect()).unwrap_or_default();
-    if let Some(home) = std::env::var_os("HOME").map(PathBuf::from) {
+    if let Some(home) = crate::home_dir() {
         for extra in [".local/bin", ".bun/bin", ".npm-global/bin", ".cargo/bin"] {
             dirs.push(home.join(extra));
         }
@@ -91,11 +90,12 @@ fn search_dirs() -> Vec<PathBuf> {
 }
 
 fn resolve(command: &str) -> Option<PathBuf> {
-    if command.contains('/') {
+    if command.contains(['/', std::path::MAIN_SEPARATOR]) {
         let path = PathBuf::from(command);
         return path.is_file().then_some(path);
     }
-    search_dirs().into_iter().map(|d| d.join(command)).find(|p| p.is_file())
+    let names: &[&str] = if cfg!(windows) { &["", ".exe", ".cmd", ".bat"] } else { &[""] };
+    search_dirs().into_iter().flat_map(|d| names.iter().map(move |ext| d.join(format!("{command}{ext}")))).find(|p| p.is_file())
 }
 
 fn sanitize(text: &str) -> String {

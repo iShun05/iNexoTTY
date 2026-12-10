@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=iNexoTTY
+Comment=Terminal con agentes locales
+Exec=inexotty
+Icon=inexotty
+Terminal=false
+Categories=System;TerminalEmulator;
+StartupWMClass=inexotty
