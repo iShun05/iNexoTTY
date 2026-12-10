@@ -34,8 +34,8 @@
 - [ ] T025 Matriz TUI en las tres plataformas
 
 ## Fases 3–5 (resumen)
-- [ ] T026 [US3] `inexottyd`, reconexión y CLI
-- [ ] T027 [US4] `tty-ipc` y permisos, pruebas de denegación primero
+- [ ] T026 [US3] `inexottyd`, reconexión y CLI — hecho en Unix: daemon, unirse/soltarse con reenvío del historial, `inexottyctl`; falta integrar `tty-app` como cliente, SIGWINCH en `attach`, Windows y recuperar sesiones si cae el propio daemon (los PTY mueren con él)
+- [ ] T027 [US4] `tty-ipc` y permisos, pruebas de denegación primero — hecho en Unix: dir 0700, socket 0600, UID del par, tope de mensaje y pruebas de denegación; faltan tokens por agente/revocación y pipes de Windows
 - [ ] T028 [P] [US4] `inexotty mcp`
 - [ ] T029 [P] [US4] Adaptador inexo
 - [ ] T030 [P] [US4] Botones de iNexo

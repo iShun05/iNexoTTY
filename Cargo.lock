@@ -991,6 +991,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "inexottyd"
+version = "0.30.0"
+dependencies = [
+ "crossbeam-channel",
+ "serde",
+ "tty-ipc",
+ "tty-pty",
+]
+
+[[package]]
 name = "inotify"
 version = "0.11.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2785,6 +2795,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "tty-cli"
+version = "0.30.0"
+dependencies = [
+ "inexottyd",
+ "libc",
+ "tty-ipc",
+]
+
+[[package]]
 name = "tty-config"
 version = "0.30.0"
 dependencies = [
@@ -2804,6 +2823,15 @@ dependencies = [
  "tty-pty",
  "tty-vt",
  "tty-vt-ghostty",
+]
+
+[[package]]
+name = "tty-ipc"
+version = "0.30.0"
+dependencies = [
+ "libc",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]
