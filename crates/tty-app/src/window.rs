@@ -339,7 +339,7 @@ impl App {
             Some(Err(error)) => (Config::default(), Some(error)),
             None => (Config::default(), None),
         };
-        let home = std::env::var_os("HOME").map(PathBuf::from).unwrap_or_default();
+        let home = tty_assistant::home_dir().unwrap_or_default();
         let directories = agents::search_directories(&home, &std::env::var("PATH").unwrap_or_default());
         Self {
             started,
@@ -394,10 +394,7 @@ impl App {
             divider_click: None,
             session_path: std::env::var_os("INEXOTTY_SESSION")
                 .map(PathBuf::from)
-                .or_else(|| {
-                    let home = std::env::var_os("HOME")?;
-                    Some(PathBuf::from(home).join("Library/Application Support/iNexoTTY/session.toml"))
-                })
+                .or_else(|| Some(tty_config::data_dir()?.join("session.toml")))
                 .filter(|_| std::env::var_os("INEXOTTY_BENCH").is_none()),
             saved: None,
             save_at: None,
@@ -439,7 +436,7 @@ impl App {
             command.program = Some(program.clone());
             command.args = args.to_vec();
         }
-        command.cwd = cwd.filter(|d| d.is_dir()).or_else(|| std::env::var_os("HOME").map(PathBuf::from));
+        command.cwd = cwd.filter(|d| d.is_dir()).or_else(tty_assistant::home_dir);
         let inherited: Vec<String> = std::env::vars_os().filter_map(|(k, _)| k.into_string().ok()).collect();
         command.env_remove = inherited_to_remove(inherited.iter().map(String::as_str));
         command.env = vec![

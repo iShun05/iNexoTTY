@@ -999,10 +999,15 @@ pub fn create_file(workspace: &Path, relative: &Path, content: &str) -> Result<(
     }
 }
 
+/// Carpeta personal: `HOME`, o `USERPROFILE` en Windows.
+pub fn home_dir() -> Option<std::path::PathBuf> {
+    std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE")).map(Into::into)
+}
+
 /// Carpeta donde se guarda lo que se crea si no se pide otra: Descargas, o la carpeta actual.
 pub fn default_dir() -> std::path::PathBuf {
-    std::env::var_os("HOME")
-        .map(|home| std::path::PathBuf::from(home).join("Downloads"))
+    home_dir()
+        .map(|home| home.join("Downloads"))
         .filter(|dir| dir.is_dir())
         .or_else(|| std::env::current_dir().ok())
         .unwrap_or_else(|| std::path::PathBuf::from("."))
@@ -1012,7 +1017,7 @@ pub fn default_dir() -> std::path::PathBuf {
 /// se admite dentro de la carpeta personal y fuera de las carpetas ocultas y de Library.
 /// Devuelve la carpeta raíz y la ruta bajo ella, para crear sin salirse ni seguir enlaces.
 pub fn resolve_save(base: &Path, requested: &str) -> Result<(std::path::PathBuf, std::path::PathBuf), String> {
-    resolve_with(std::env::var_os("HOME").map(std::path::PathBuf::from), base, requested)
+    resolve_with(home_dir(), base, requested)
 }
 
 fn resolve_with(home: Option<std::path::PathBuf>, base: &Path, requested: &str) -> Result<(std::path::PathBuf, std::path::PathBuf), String> {
@@ -1058,11 +1063,23 @@ fn workspace_item(workspace: &Path, relative: &Path) -> Result<std::path::PathBu
     Ok(item)
 }
 
+/// Carpeta de la Papelera: `~/.Trash` en macOS y la de XDG en Linux; Windows no tiene una carpeta equivalente.
+fn trash_dir() -> Option<std::path::PathBuf> {
+    if cfg!(target_os = "macos") {
+        home_dir().map(|h| h.join(".Trash"))
+    } else if cfg!(unix) {
+        let data = std::env::var_os("XDG_DATA_HOME").map(std::path::PathBuf::from).filter(|p| p.is_absolute());
+        data.or_else(|| home_dir().map(|h| h.join(".local/share"))).map(|d| d.join("Trash/files"))
+    } else {
+        None
+    }
+}
+
 /// Mueve un archivo a la Papelera. Mismas rutas permitidas que al crear; solo archivos
 /// normales (ni carpetas ni enlaces), y nunca se borra de forma definitiva.
 pub fn trash_file(workspace: &Path, requested: &str) -> Result<String, String> {
     let (root, relative) = resolve_save(workspace, requested)?;
-    let trash = std::env::var_os("HOME").map(|h| std::path::PathBuf::from(h).join(".Trash")).ok_or("No se conoce la Papelera")?;
+    let trash = trash_dir().ok_or("No se conoce la Papelera")?;
     move_to_trash(&root, &relative, &trash).map(|moved| format!("Movido a la Papelera: {moved}"))
 }
 
@@ -1117,10 +1134,16 @@ fn reveal_resolved(item: &Path) -> Result<(), String> {
             Err("No se pudo mostrar el elemento".into())
         }
     }
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(target_os = "windows")]
     {
-        let _ = item;
-        Err("Esta acción solo está disponible en macOS".into())
+        // `explorer` devuelve 1 aunque abra la carpeta: no se mira su estado.
+        Command::new("explorer").arg(format!("/select,{}", item.display())).status().map(|_| ()).map_err(|e| e.to_string())
+    }
+    #[cfg(all(not(target_os = "macos"), not(target_os = "windows")))]
+    {
+        // `xdg-open` no sabe seleccionar: abre la carpeta que lo contiene.
+        let status = Command::new("xdg-open").arg(item.parent().unwrap_or(item)).status().map_err(|e| e.to_string())?;
+        if status.success() { Ok(()) } else { Err("No se pudo mostrar el elemento".into()) }
     }
 }
 

@@ -29,6 +29,7 @@ xattr -cr "$app"
 codesign --force --options runtime --entitlements packaging/inexotty.entitlements --sign "${INEXOTTY_SIGN_IDENTITY:--}" "$app"
 codesign --verify --deep --strict "$app"
 ditto -c -k --norsrc --noextattr --keepParent "$app" "$out/iNexoTTY.zip"
+(cd "$out" && shasum -a 256 iNexoTTY.zip > iNexoTTY.zip.sha256)
 echo "listo: $out/iNexoTTY.zip (v$version)"
 
 if [ "${1:-}" = "--install" ]; then

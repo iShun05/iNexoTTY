@@ -43,7 +43,6 @@ impl Command {
 pub struct Pty {
     master: Box<dyn MasterPty + Send>,
     child: Box<dyn Child + Send + Sync>,
-    #[cfg(unix)]
     kill_process_group: bool,
 }
 
@@ -64,6 +63,25 @@ fn other(error: impl std::fmt::Display) -> io::Error {
     io::Error::other(error.to_string())
 }
 
+/// Shell de acceso. En Windows, PowerShell 7, Windows PowerShell o `%COMSPEC%`, por ese orden.
+fn default_prog() -> CommandBuilder {
+    #[cfg(windows)]
+    {
+        let shell = windows_shell(|name| {
+            std::env::var_os("PATH").is_some_and(|path| std::env::split_paths(&path).any(|dir| dir.join(name).is_file()))
+        });
+        return CommandBuilder::new(shell.map_or_else(|| std::env::var("COMSPEC").unwrap_or_else(|_| "cmd.exe".into()), str::to_owned));
+    }
+    #[cfg(not(windows))]
+    CommandBuilder::new_default_prog()
+}
+
+/// Primera shell de PowerShell presente según `exists`.
+#[cfg_attr(not(windows), allow(dead_code))]
+fn windows_shell(exists: impl Fn(&str) -> bool) -> Option<&'static str> {
+    ["pwsh.exe", "powershell.exe"].into_iter().find(|name| exists(name))
+}
+
 pub fn spawn(command: &Command, cols: u16, rows: u16) -> io::Result<Spawned> {
     let pair = native_pty_system().openpty(size(cols, rows)).map_err(other)?;
     let mut builder = match &command.program {
@@ -72,7 +90,7 @@ pub fn spawn(command: &Command, cols: u16, rows: u16) -> io::Result<Spawned> {
             builder.args(&command.args);
             builder
         }
-        None => CommandBuilder::new_default_prog(),
+        None => default_prog(),
     };
     if let Some(cwd) = &command.cwd {
         builder.cwd(cwd);
@@ -105,7 +123,6 @@ pub fn spawn(command: &Command, cols: u16, rows: u16) -> io::Result<Spawned> {
         pty: Pty {
             master: pair.master,
             child,
-            #[cfg(unix)]
             kill_process_group: command.kill_process_group,
         },
         output,
@@ -145,7 +162,7 @@ impl Pty {
         Ok(self.child.try_wait()?.map(|status| status.exit_code()))
     }
 
-    /// Hay un programa en primer plano distinto del que se lanzó (solo Unix).
+    /// Hay un programa en primer plano distinto del que se lanzó (solo Unix; ConPTY no lo expone).
     pub fn busy(&self) -> bool {
         #[cfg(unix)]
         {
@@ -211,6 +228,13 @@ fn process_argv(pid: libc::pid_t) -> Option<Vec<String>> {
 impl Drop for Pty {
     fn drop(&mut self) {
         if matches!(self.child.try_wait(), Ok(None)) {
+            #[cfg(windows)]
+            if self.kill_process_group
+                && let Some(pid) = self.child.process_id()
+            {
+                // `kill` solo termina el proceso raíz: `taskkill /T` alcanza también a sus hijos.
+                let _ = std::process::Command::new("taskkill").args(["/T", "/F", "/PID", &pid.to_string()]).output();
+            }
             #[cfg(unix)]
             if self.kill_process_group
                 && let Some(pid) = self.child.process_id().and_then(|pid| libc::pid_t::try_from(pid).ok())
@@ -226,5 +250,17 @@ impl Drop for Pty {
             let _ = self.child.kill();
             let _ = self.child.wait();
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn prefiere_pwsh_y_cae_a_windows_powershell() {
+        assert_eq!(windows_shell(|_| true), Some("pwsh.exe"));
+        assert_eq!(windows_shell(|n| n == "powershell.exe"), Some("powershell.exe"));
+        assert_eq!(windows_shell(|_| false), None);
     }
 }
