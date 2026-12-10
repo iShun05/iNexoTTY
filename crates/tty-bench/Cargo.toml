@@ -10,4 +10,9 @@ tty-core = { path = "../tty-core" }
 tty-pty = { path = "../tty-pty" }
 tty-vt = { path = "../tty-vt" }
 tty-vt-alacritty = { path = "../tty-vt-alacritty" }
-tty-vt-ghostty = { path = "../tty-vt-ghostty" }
+tty-vt-ghostty = { path = "../tty-vt-ghostty", optional = true }
+
+[features]
+# Sin Zig: `cargo run -p tty-bench --no-default-features` mide solo Alacritty.
+default = ["ghostty"]
+ghostty = ["dep:tty-vt-ghostty"]

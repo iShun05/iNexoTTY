@@ -12,6 +12,7 @@ const TOTAL: usize = 256 * 1024 * 1024;
 fn engine(name: &str, scrollback: usize) -> Result<Box<dyn VtEngine>, Box<dyn Error>> {
     Ok(match name {
         "alacritty" => Box::new(tty_vt_alacritty::AlacrittyEngine::new(SIZE, scrollback)),
+        #[cfg(feature = "ghostty")]
         "ghostty" => Box::new(tty_vt_ghostty::GhosttyEngine::new(SIZE, scrollback)?),
         _ => return Err("motor desconocido".into()),
     })
@@ -114,6 +115,7 @@ fn pty_file(path: &str) -> Result<(), Box<dyn Error>> {
 }
 
 /// `cat` por la sesión completa (PTY, hilos, motor e instantáneas), sin ventana.
+#[cfg(feature = "ghostty")]
 fn session_file(path: &str) -> Result<(), Box<dyn Error>> {
     let size = std::fs::metadata(path)?.len() as usize;
     let (sender, receiver) = std::sync::mpsc::channel();
@@ -143,7 +145,10 @@ fn main() -> Result<(), Box<dyn Error>> {
             let path = args.get(2).ok_or("falta la ruta del archivo")?;
             match mode {
                 "motor" => engine_file(name, path),
+                #[cfg(feature = "ghostty")]
                 "sesion" => session_file(path),
+                #[cfg(not(feature = "ghostty"))]
+                "sesion" => Err("«sesion» necesita la característica ghostty".into()),
                 _ => pty_file(path),
             }
         }

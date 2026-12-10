@@ -2838,6 +2838,8 @@ name = "tty-vt-alacritty"
 version = "0.30.0"
 dependencies = [
  "alacritty_terminal",
+ "tty-core",
+ "tty-pty",
  "tty-vt",
 ]
 
