@@ -2,6 +2,7 @@
 //! La interfaz y el render solo conocen estos tipos, nunca los del motor.
 
 pub mod contract;
+pub mod matrix;
 
 /// Tamaño de la rejilla en celdas.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
