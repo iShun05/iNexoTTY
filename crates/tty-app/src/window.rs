@@ -90,6 +90,16 @@ pub enum Event {
     Models(Result<(Vec<String>, Option<String>), String>, bool),
     /// Algo del dictado: permiso, volumen, texto parcial o final.
     Voice(Voice),
+    /// Petición del lector de pantalla.
+    #[cfg(not(target_os = "macos"))]
+    Access(accesskit_winit::Event),
+}
+
+#[cfg(not(target_os = "macos"))]
+impl From<accesskit_winit::Event> for Event {
+    fn from(event: accesskit_winit::Event) -> Self {
+        Self::Access(event)
+    }
 }
 
 struct Gpu {
@@ -231,6 +241,9 @@ impl Default for Motion {
 }
 
 pub struct App {
+    /// Puente con UI Automation (Windows) y AT-SPI (Linux); macOS no lo usa.
+    #[cfg(not(target_os = "macos"))]
+    access: Option<accesskit_winit::Adapter>,
     dictate: Dictate,
     /// Enlace web pulsado sin ⌘: espera confirmación para abrirse en el navegador.
     pending_link: Option<(Instant, PaneId, String)>,
@@ -342,6 +355,8 @@ impl App {
         let home = tty_assistant::home_dir().unwrap_or_default();
         let directories = agents::search_directories(&home, &std::env::var("PATH").unwrap_or_default());
         Self {
+            #[cfg(not(target_os = "macos"))]
+            access: None,
             started,
             bench: std::env::var_os("INEXOTTY_BENCH").is_some(),
             first_frame_reported: false,
@@ -470,6 +485,9 @@ impl App {
             .with_min_inner_size(LogicalSize::new(240.0, 120.0))
             .with_theme(Some(winit::window::Theme::Dark))
             .with_transparent(self.config.opacity < 1.0);
+        // El adaptador de accesibilidad exige crearse antes de mostrar la ventana.
+        #[cfg(not(target_os = "macos"))]
+        let attributes = attributes.with_visible(false);
         // La barra de título forma parte de la interfaz: pestañas junto a los botones.
         #[cfg(target_os = "macos")]
         let attributes = {
@@ -480,6 +498,11 @@ impl App {
                 .with_fullsize_content_view(true)
         };
         let window = Arc::new(event_loop.create_window(attributes)?);
+        #[cfg(not(target_os = "macos"))]
+        {
+            self.access = Some(accesskit_winit::Adapter::with_event_loop_proxy(event_loop, &window, self.proxy.clone()));
+            window.set_visible(true);
+        }
         window.set_ime_allowed(true);
         window.set_cursor(CursorIcon::Text);
         self.apply_option_key(&window);
@@ -571,6 +594,61 @@ impl App {
         }
         #[cfg(not(target_os = "macos"))]
         let _ = window;
+    }
+
+    /// Describe la interfaz al lector de pantalla; no hace nada si no hay ninguno activo.
+    #[cfg(not(target_os = "macos"))]
+    fn publish_access(&mut self) {
+        let Some(mut adapter) = self.access.take() else { return };
+        adapter.update_if_active(|| crate::a11y::tree(&self.access_snapshot()));
+        self.access = Some(adapter);
+    }
+
+    #[cfg(not(target_os = "macos"))]
+    fn access_snapshot(&self) -> crate::a11y::Snapshot {
+        let focused = self.workspace.focused();
+        let panes = self.workspace.tab().map(|t| t.visible()).unwrap_or_default();
+        crate::a11y::Snapshot {
+            title: "iNexoTTY".into(),
+            tabs: self.tab_titles().into_iter().enumerate().map(|(i, t)| (t.title, i == self.workspace.active)).collect(),
+            panes: panes
+                .iter()
+                .filter_map(|id| {
+                    let pane = self.panes.get(id)?;
+                    let text = pane.frame.rows.iter().map(|r| r.text()).collect::<Vec<_>>().join("\n");
+                    let a = pane.area;
+                    Some(crate::a11y::PaneInfo {
+                        id: *id,
+                        name: Self::title_of(pane),
+                        text,
+                        focused: Some(*id) == focused,
+                        bounds: [a.x, a.y, a.w, a.h].map(f64::from),
+                    })
+                })
+                .collect(),
+            palette: self.palette.as_ref().map(|p| {
+                (p.query.clone(), p.matches().into_iter().map(|m| m.1).collect(), p.selected)
+            }),
+            notice: self.notice.as_ref().filter(|(at, _)| at.elapsed() < NOTICE).map(|(_, text)| text.clone()),
+        }
+    }
+
+    /// El lector de pantalla pide enfocar o activar una pestaña o un panel.
+    #[cfg(not(target_os = "macos"))]
+    fn access_event(&mut self, event: accesskit_winit::WindowEvent) {
+        use accesskit_winit::WindowEvent as Access;
+        match event {
+            Access::InitialTreeRequested => self.publish_access(),
+            Access::ActionRequested(request) if matches!(request.action, accesskit::Action::Click | accesskit::Action::Focus) => {
+                match crate::a11y::target(request.target_node) {
+                    Some(crate::a11y::Target::Tab(index)) if index < self.workspace.tabs.len() => self.refocus(|w, _| w.select_tab(index)),
+                    Some(crate::a11y::Target::Pane(id)) if self.panes.contains_key(&id) => self.refocus(|w, _| w.focus(id)),
+                    _ => {}
+                }
+                self.redraw();
+            }
+            _ => {}
+        }
     }
 
     fn redraw(&self) {
@@ -3413,6 +3491,8 @@ impl ApplicationHandler<Event> for App {
     fn user_event(&mut self, event_loop: &ActiveEventLoop, event: Event) {
         match event {
             Event::Session(id) => self.session_changed(event_loop, id),
+            #[cfg(not(target_os = "macos"))]
+            Event::Access(event) => self.access_event(event.window_event),
             Event::Config => self.reload_config(),
             Event::Voice(event) => self.voice_event(event),
             Event::OpenRequest => self.open_requested(),
@@ -3563,9 +3643,15 @@ impl ApplicationHandler<Event> for App {
     }
 
     fn window_event(&mut self, event_loop: &ActiveEventLoop, _: WindowId, event: WindowEvent) {
+        #[cfg(not(target_os = "macos"))]
+        if let (Some(adapter), Some(state)) = (&mut self.access, &self.state) {
+            adapter.process_event(&state.window, &event);
+        }
         match event {
             WindowEvent::CloseRequested => self.close_window(event_loop),
             WindowEvent::RedrawRequested => {
+                #[cfg(not(target_os = "macos"))]
+                self.publish_access();
                 if self.draw() && self.bench && self.report_startup() {
                     event_loop.exit();
                 }

@@ -385,6 +385,30 @@ mod tests {
         assert!(parse("[theme]\ncolor = 1").is_err());
     }
 
+    /// Contraste WCAG 2.1 entre dos colores.
+    fn contrast(a: Rgb, b: Rgb) -> f64 {
+        let lum = |Rgb(r, g, b): Rgb| {
+            let c = |v: u8| {
+                let v = f64::from(v) / 255.0;
+                if v <= 0.03928 { v / 12.92 } else { ((v + 0.055) / 1.055).powf(2.4) }
+            };
+            0.2126 * c(r) + 0.7152 * c(g) + 0.0722 * c(b)
+        };
+        let (x, y) = (lum(a), lum(b));
+        (x.max(y) + 0.05) / (x.min(y) + 0.05)
+    }
+
+    #[test]
+    fn el_texto_de_los_temas_cumple_wcag_aa() {
+        for name in THEMES {
+            let t = Theme::preset(name).unwrap();
+            assert!(contrast(t.foreground, t.background) >= 4.5, "{name}: texto");
+            assert!(contrast(t.cursor, t.background) >= 3.0, "{name}: cursor");
+        }
+        let t = Theme::preset("contraste").unwrap();
+        assert!(contrast(t.foreground, t.background) >= 7.0, "contraste: AAA");
+    }
+
     #[test]
     fn el_dictado_tiene_valores_y_valida_el_idioma() {
         let c = parse("").unwrap();

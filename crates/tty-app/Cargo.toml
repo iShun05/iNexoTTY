@@ -21,8 +21,13 @@ tty-pty = { path = "../tty-pty" }
 tty-render = { path = "../tty-render" }
 tty-vt = { path = "../tty-vt" }
 tty-vt-ghostty = { path = "../tty-vt-ghostty" }
+accesskit = "=0.25.2"
 wgpu = "=30.0.2"
 winit = "=0.30.13"
+
+[target.'cfg(not(target_os = "macos"))'.dependencies]
+# macOS queda fuera: el adaptador intercepta la vista de winit y no se ha podido probar allí.
+accesskit_winit = "=0.34.3"
 
 [target.'cfg(target_os = "macos")'.dependencies]
 global-hotkey = "=0.10.0"
