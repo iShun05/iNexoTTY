@@ -369,7 +369,11 @@ impl Chat {
         S: FnMut(Step),
     {
         if !Self::is_local_model(&self.model) {
-            return Err("El modelo no está disponible en local".into());
+            // Servidor caído y modelo ausente se distinguen sondeando Ollama solo en este camino.
+            return Err(match api("/api/tags", None) {
+                Ok(_) => "El modelo no está disponible en local".into(),
+                Err(e) => format!("Ollama no responde: {e}"),
+            });
         }
         let mut messages = self.messages.clone();
         if messages.first().is_none_or(|m| m["role"] != "system") {
