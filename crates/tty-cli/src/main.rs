@@ -88,7 +88,7 @@ mod unix {
     fn term_size() -> (u16, u16) {
         let mut ws: libc::winsize = unsafe { std::mem::zeroed() };
         // SAFETY: ws es válido; si stdout no es tty devuelve error y queda el valor por defecto.
-        if unsafe { libc::ioctl(1, libc::TIOCGWINSZ, &mut ws) } == 0 && ws.ws_col > 0 { (ws.ws_col, ws.ws_row) } else { (80, 24) }
+        if unsafe { libc::ioctl(1, libc::TIOCGWINSZ, &mut ws) } == 0 && ws.ws_col > 0 && ws.ws_row > 0 { (ws.ws_col, ws.ws_row) } else { (80, 24) }
     }
 
     struct Raw(libc::termios);
@@ -111,10 +111,18 @@ mod unix {
         }
     }
 
+    static WINCH: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+    extern "C" fn on_winch(_: libc::c_int) {
+        WINCH.store(true, std::sync::atomic::Ordering::Relaxed);
+    }
+
     /// Une la terminal a la sesión. Si la conexión se corta, reintenta (el daemon puede
     /// haberse reiniciado); si la sesión ya no existe, termina con ese error.
     fn attach(id: u32) -> io::Result<()> {
         let _raw = Raw::enter();
+        // SAFETY: el manejador solo escribe un atómico (async-signal-safe).
+        unsafe { libc::signal(libc::SIGWINCH, on_winch as *const () as libc::sighandler_t) };
         let (tx, rx) = std::sync::mpsc::channel::<Vec<u8>>();
         std::thread::spawn(move || {
             let mut buf = [0u8; 4096];
@@ -148,6 +156,10 @@ mod unix {
             // Teclado → daemon, hasta que el lector termine o se pulse Ctrl-].
             let end = loop {
                 if let Ok(r) = done_rx.try_recv() { break r; }
+                if WINCH.swap(false, std::sync::atomic::Ordering::Relaxed) {
+                    let (cols, rows) = term_size();
+                    let _ = tty_ipc::write_frame(&mut writer, &Request::Resize { id, cols, rows });
+                }
                 match rx.recv_timeout(Duration::from_millis(50)) {
                     Ok(data) => {
                         if let Some(p) = data.iter().position(|&b| b == DETACH) {
