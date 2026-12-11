@@ -347,4 +347,73 @@ mod tests {
         assert_eq!(dashboard.rows[0].0, "Esperando la primera muestra");
         assert_eq!(dashboard.rows.last().unwrap().0, "Historial desactivado en Ajustes");
     }
+
+    fn history_file(name: &str, records: &[TelemetryRecord]) -> std::path::PathBuf {
+        let path = std::env::temp_dir().join(format!("inexotty-usage-{name}-{}.jsonl", std::process::id()));
+        let lines: String = records.iter().map(|r| serde_json::to_string(r).unwrap() + "\n").collect();
+        std::fs::write(&path, lines).unwrap();
+        path
+    }
+
+    fn row<'a>(dashboard: &'a Dashboard, label: &str) -> Option<&'a str> {
+        dashboard.rows.iter().find(|r| r.0 == label).map(|r| r.1.as_str())
+    }
+
+    #[test]
+    fn el_panel_lee_el_historial_y_lista_las_filas_recientes() {
+        let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_millis() as u64;
+        // El resumen de tokens se agrega por panel y ejecución: cada registro lleva el suyo.
+        let with_pane = |mut r: TelemetryRecord, tokens| {
+            r.panes.push(PaneTelemetry { pane_id: 1, prompt_tokens: Some(tokens), generated_tokens: Some(tokens), ..PaneTelemetry::default() });
+            r
+        };
+        let path = history_file("global", &[with_pane(record(1, now - 7_200_000, 1.0, 1_048_576, Some(5)), 5), with_pane(record(2, now - 5_000, 3.0, 2_097_152, Some(9)), 9)]);
+        let panel = dashboard(Some(&path), None, 2, None, None);
+        std::fs::remove_file(&path).unwrap();
+        assert_eq!(row(&panel, "Muestras guardadas"), Some("2 · 2 ejecuciones"));
+        assert_eq!(row(&panel, "Tokens locales del historial · entrada/salida"), Some("14/14"));
+        let start = panel.rows.iter().position(|r| r.0.starts_with("Historial · ")).unwrap();
+        let recent = &panel.rows[start + 1..];
+        assert_eq!(recent.len(), 2);
+        assert!(recent[0].0.starts_with("Hace ") && recent[0].0.ends_with(" s"), "la más reciente va primero: {:?}", recent[0]);
+        assert_eq!(recent[0].1, "3.0 % · 2.0 MiB · 9/9");
+        assert_eq!((recent[1].0.as_str(), recent[1].1.as_str()), ("Hace 2 h", "1.0 % · 1.0 MiB · 5/5"));
+    }
+
+    #[test]
+    fn el_panel_de_una_terminal_solo_muestra_su_ejecucion() {
+        let mut other = record(1, 10, 9.0, 1, None);
+        other.panes.push(PaneTelemetry { pane_id: 4, cpu_percent: Some(8.0), ..PaneTelemetry::default() });
+        let mut mine = record(2, 20, 1.0, 1, None);
+        mine.panes.push(PaneTelemetry { pane_id: 4, cpu_percent: Some(2.0), memory_bytes: Some(1_048_576), prompt_tokens: Some(1), generated_tokens: Some(2), ..PaneTelemetry::default() });
+        let path = history_file("pane", &[other, mine]);
+        let panel = dashboard(Some(&path), None, 2, Some(4), None);
+        std::fs::remove_file(&path).unwrap();
+        assert!(row(&panel, "Muestras guardadas").is_none(), "el resumen global no aparece en una terminal");
+        let start = panel.rows.iter().position(|r| r.0.starts_with("Historial · ")).unwrap();
+        assert_eq!(panel.rows.len() - start - 1, 1, "se excluye la ejecución anterior");
+        assert_eq!(panel.rows[start + 1].1, "2.0 % · 1.0 MiB · 1/2");
+        assert!(panel.bars.is_empty());
+    }
+
+    #[test]
+    fn el_panel_avisa_de_historial_ilegible_o_vacio() {
+        let path = std::env::temp_dir().join(format!("inexotty-usage-malo-{}.jsonl", std::process::id()));
+        std::fs::write(&path, "no es json\n{\"run\":1}\n").unwrap();
+        let broken = dashboard(Some(&path), None, 1, None, None);
+        std::fs::remove_file(&path).unwrap();
+        assert_eq!(broken.rows.last().unwrap().0, "No se pudo leer el historial");
+        let missing = dashboard(Some(&path), None, 1, None, None);
+        assert!(missing.rows.iter().all(|r| !r.0.starts_with("Historial") && !r.0.starts_with("No se pudo")), "archivo ausente = sin muestras: {:?}", missing.rows);
+    }
+
+    #[test]
+    fn el_panel_pide_datos_si_la_terminal_no_esta_en_la_muestra() {
+        let frame = TelemetryFrame::default();
+        let panel = dashboard(None, Some(&frame), 1, Some(99), None);
+        assert_eq!(panel.rows[0].0, "Esperando datos de esta terminal");
+        let global = dashboard(None, Some(&frame), 1, None, None);
+        assert_eq!(row(&global, "CPU de procesos"), Some("Sin datos"));
+        assert_eq!(row(&global, "Memoria de modelos cargados · Ollama"), Some("Sin datos"));
+    }
 }

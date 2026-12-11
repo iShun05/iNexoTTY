@@ -287,11 +287,8 @@ impl TelemetryHistory {
                 counters.1 = max_optional(counters.1, pane.generated_tokens);
             }
         }
-        summary.runs = latest_tokens
-            .keys()
-            .map(|(run, _)| *run)
-            .collect::<HashSet<_>>()
-            .len();
+        // Por registros, no por paneles: una muestra sin paneles también pertenece a una ejecución.
+        summary.runs = records.iter().map(|r| r.run).collect::<HashSet<_>>().len();
         summary.average_cpu_percent = (cpu_samples != 0).then_some(cpu_sum / cpu_samples as f32);
         summary.average_ollama_cpu_percent =
             (ollama_cpu_samples != 0).then_some(ollama_cpu_sum / ollama_cpu_samples as f32);
@@ -533,5 +530,63 @@ mod tests {
         );
         assert_eq!(aggregate_ollama(&table), Some((9.5, 12 * 1024)));
         assert_eq!(aggregate_ollama(&[]), None);
+    }
+
+    fn tmp(name: &str) -> std::path::PathBuf {
+        let dir = std::env::temp_dir().join(format!("inexotty-tel-{name}-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        dir.join("sub/telemetry.jsonl")
+    }
+
+    #[test]
+    fn historial_ida_y_vuelta_y_archivo_ausente() {
+        let path = tmp("ida");
+        assert!(TelemetryHistory::read(&path).unwrap().is_empty(), "sin archivo no es error");
+        let frame = TelemetryFrame { run: 3, timestamp_unix_ms: 9, model_bytes: Some(7), ..TelemetryFrame::default() };
+        TelemetryHistory::append(&path, &frame).unwrap();
+        TelemetryHistory::append(&path, &frame).unwrap();
+        let records = TelemetryHistory::read(&path).unwrap();
+        assert_eq!(records.len(), 2);
+        assert_eq!((records[0].run, records[0].model_bytes), (3, Some(7)));
+    }
+
+    #[test]
+    fn una_linea_danada_en_medio_es_error() {
+        let bytes = b"{\"run\":1}\nno es json\n{\"run\":2}\n".to_vec();
+        assert!(parse_history_bytes(bytes, false).is_err());
+        // Lectura truncada por el principio: descarta la primera línea, que puede venir cortada.
+        let parsed = parse_history_bytes(b"cortada\n{\"run\":2}\n".to_vec(), true).unwrap();
+        assert_eq!(parsed.iter().map(|r| r.run).collect::<Vec<_>>(), [2]);
+        assert!(parse_history_bytes(b"sin salto".to_vec(), true).unwrap().is_empty());
+    }
+
+    #[test]
+    fn totales_suman_app_ollama_y_paneles_o_son_none() {
+        let mut frame = TelemetryFrame::default();
+        frame.refresh_totals();
+        assert_eq!((frame.totals.cpu_percent, frame.totals.memory_bytes), (None, None));
+        frame.application_cpu_percent = Some(1.0);
+        frame.application_memory_bytes = Some(10);
+        frame.ollama_cpu_percent = Some(2.0);
+        frame.ollama_memory_bytes = Some(20);
+        frame.panes.push(PaneTelemetry { pane_id: 1, cpu_percent: Some(0.5), memory_bytes: Some(5), ..PaneTelemetry::default() });
+        frame.refresh_totals();
+        assert_eq!((frame.totals.cpu_percent, frame.totals.memory_bytes), (Some(3.5), Some(35)));
+        assert_eq!(frame.totals.prompt_tokens, None, "sin contadores no se inventan ceros");
+    }
+
+    #[test]
+    fn resumen_promedia_cpu_y_toma_picos() {
+        let rec = |cpu: f32, mem: u64, ollama: Option<f32>, model: Option<u64>| TelemetryRecord {
+            totals: TelemetryTotals { cpu_percent: Some(cpu), memory_bytes: Some(mem), ..Default::default() },
+            ollama_cpu_percent: ollama,
+            model_bytes: model,
+            ..TelemetryRecord::default()
+        };
+        let summary = TelemetryHistory::summarize(&[rec(2.0, 5, Some(4.0), None), rec(4.0, 9, None, Some(3))]);
+        assert_eq!(summary.average_cpu_percent, Some(3.0));
+        assert_eq!(summary.average_ollama_cpu_percent, Some(4.0), "solo promedia las muestras con Ollama");
+        assert_eq!((summary.peak_memory_bytes, summary.peak_model_bytes), (Some(9), Some(3)));
+        assert_eq!(TelemetryHistory::summarize(&[]), TelemetrySummary::default());
     }
 }

@@ -138,9 +138,10 @@ fn servidor_caido_da_error_de_conexion() {
     assert!(error.starts_with("Error de conexión"), "{error}");
     assert!(Chat::running_models().is_err());
     assert!(Chat::unload_all().is_err());
-    // Hoy un servidor caído se informa igual que un modelo ausente (is_local_model traga el error).
+    // Un servidor caído no se confunde con un modelo ausente.
     let mut chat = Chat::new("modelo");
-    assert_eq!(chat.send("hola").unwrap_err(), "El modelo no está disponible en local");
+    let error = chat.send("hola").unwrap_err();
+    assert!(error.starts_with("Ollama no responde: Error de conexión"), "{error}");
     assert_eq!(chat.usage.prompt + chat.usage.generated, 0);
 }
 
