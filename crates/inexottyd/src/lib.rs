@@ -192,6 +192,9 @@ impl Daemon {
 
     fn handle(&self, req: Request) -> Response {
         match req {
+            Request::Spawn { cols: 0, .. } | Request::Spawn { rows: 0, .. } | Request::Resize { cols: 0, .. } | Request::Resize { rows: 0, .. } => {
+                Response::Error("tamaño inválido: columnas y filas deben ser > 0".into())
+            }
             Request::Spawn { program, args, cwd, cols, rows } => {
                 if lock(&self.sessions).len() >= MAX_SESSIONS {
                     return Response::Error("demasiadas sesiones".into());
@@ -223,12 +226,18 @@ impl Daemon {
                 Ok(()) => Response::Ok,
                 Err(e) => Response::Error(e.to_string()),
             }),
-            Request::Resize { id, cols, rows } => self.get(id).map_or_else(Response::Error, |s| match lock(&s.pty).resize(cols, rows) {
-                Ok(()) => {
-                    lock(&s.state).size = (cols, rows);
-                    Response::Ok
+            Request::Resize { id, cols, rows } => self.get(id).map_or_else(Response::Error, |s| {
+                let mut st = lock(&s.state); // el cerrojo cubre comparar, aplicar y guardar: sin carreras entre clientes
+                if st.size == (cols, rows) {
+                    return Response::Ok; // sin cambio no hay SIGWINCH espurio al hijo
                 }
-                Err(e) => Response::Error(e.to_string()),
+                match lock(&s.pty).resize(cols, rows) {
+                    Ok(()) => {
+                        st.size = (cols, rows);
+                        Response::Ok
+                    }
+                    Err(e) => Response::Error(e.to_string()),
+                }
             }),
             Request::Kill { id } => match lock(&self.sessions).remove(&id) {
                 Some(s) => {

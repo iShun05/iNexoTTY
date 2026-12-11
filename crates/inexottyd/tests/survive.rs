@@ -84,3 +84,82 @@ fn bad_requests_do_not_kill_the_daemon() {
     d.call(&Request::Shutdown).unwrap();
     daemon.join().unwrap();
 }
+
+/// Hijo que cuenta SIGWINCH y, al recibir `q`, informa tamaño del PTY y cuenta: `SZ:<filas> <cols>-W<n>`.
+const PROBE: &str = r#"n=0; trap 'n=$((n+1))' WINCH; while :; do read l; [ "$l" = q ] && echo "SZ:$(stty size)-W$n"; done"#;
+
+fn spawn_probe(c: &mut Client, cols: u16, rows: u16) -> u32 {
+    let Response::Spawned { id } = c.call(&Request::Spawn { program: Some("sh".into()), args: vec!["-c".into(), PROBE.into()], cwd: None, cols, rows }).unwrap() else { panic!() };
+    id
+}
+
+/// Lo que hace `inexottyctl attach` al (re)conectar: Resize y luego Attach.
+fn attach_sized(path: &PathBuf, id: u32, cols: u16, rows: u16) -> Client {
+    let mut c = Client::connect(path).unwrap();
+    c.send(&Request::Resize { id, cols, rows }).unwrap();
+    c.send(&Request::Attach { id }).unwrap();
+    c
+}
+
+fn size_of(path: &PathBuf, id: u32) -> (u16, u16) {
+    let Response::Sessions(v) = c0(path).call(&Request::List).unwrap() else { panic!() };
+    let i = v.iter().find(|i| i.id == id).unwrap();
+    (i.cols, i.rows)
+}
+
+#[test]
+fn reattach_applies_resize_done_while_detached() {
+    let (path, daemon) = start("resize");
+    let id = spawn_probe(&mut c0(&path), 80, 24);
+
+    let mut a = attach_sized(&path, id, 80, 24);
+    a.send(&Request::Input { id, data: b"q\n".to_vec() }).unwrap();
+    read_until(&mut a, "SZ:24 80-W0");
+    drop(a);
+
+    let mut b = attach_sized(&path, id, 132, 43); // la ventana cambió de tamaño estando suelta
+    b.send(&Request::Input { id, data: b"q\n".to_vec() }).unwrap();
+    read_until(&mut b, "SZ:43 132-W1"); // PTY al nuevo tamaño y un solo SIGWINCH
+    assert_eq!(size_of(&path, id), (132, 43));
+
+    // Reconectar de nuevo al mismo tamaño no molesta al hijo.
+    drop(b);
+    let mut c = attach_sized(&path, id, 132, 43);
+    c.send(&Request::Input { id, data: b"q\n".to_vec() }).unwrap();
+    read_until(&mut c, "SZ:43 132-W1\r\nq\r\nSZ:43 132-W1");
+
+    assert_eq!(c0(&path).call(&Request::Shutdown).unwrap(), Response::Ok);
+    daemon.join().unwrap();
+}
+
+#[test]
+fn reattach_rejects_zero_or_stale_dimensions() {
+    let (path, daemon) = start("dims");
+    let mut ctl = c0(&path);
+    assert!(matches!(ctl.call(&Request::Spawn { program: None, args: vec![], cwd: None, cols: 0, rows: 24 }).unwrap(), Response::Error(_)));
+    let id = spawn_probe(&mut ctl, 80, 24);
+
+    for (cols, rows) in [(0, 0), (0, 40), (120, 0)] {
+        assert!(matches!(ctl.call(&Request::Resize { id, cols, rows }).unwrap(), Response::Error(_)), "{cols}x{rows}");
+        assert_eq!(size_of(&path, id), (80, 24)); // el tamaño guardado no se toca
+    }
+    assert_eq!(ctl.call(&Request::Resize { id, cols: 80, rows: 24 }).unwrap(), Response::Ok); // igual al guardado
+
+    let mut a = attach_sized(&path, id, 80, 24);
+    a.send(&Request::Input { id, data: b"q\n".to_vec() }).unwrap();
+    read_until(&mut a, "SZ:24 80-W0"); // ni los rechazados ni el repetido llegaron al hijo
+    drop(a);
+
+    for (cols, rows) in [(1, 1), (u16::MAX, u16::MAX)] {
+        assert_eq!(ctl.call(&Request::Resize { id, cols, rows }).unwrap(), Response::Ok);
+        assert_eq!(size_of(&path, id), (cols, rows));
+    }
+
+    let mut b = attach_sized(&path, id, 100, 30); // un attach válido posterior sigue funcionando
+    b.send(&Request::Input { id, data: b"q\n".to_vec() }).unwrap();
+    read_until(&mut b, "SZ:30 100-W3");
+    assert_eq!(size_of(&path, id), (100, 30));
+
+    assert_eq!(ctl.call(&Request::Shutdown).unwrap(), Response::Ok);
+    daemon.join().unwrap();
+}
